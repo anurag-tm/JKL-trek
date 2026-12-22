@@ -14,12 +14,8 @@
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
     <script src="vendor/leaflet/leaflet.js"></script>
     <script src="config.js"></script>
-
-    <!-- Optional online features. The app still works if these fail to load. -->
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js" defer></script>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js" defer></script>
-    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js" defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js" defer></script>
+    <script src="route-core.js"></script>
+    <script src="trail-ui.js"></script>
 
     <style>
         :root {
@@ -107,12 +103,11 @@
         .track-stats b { display: block; font-size: 15px; }
         .track-stats span { font-size: 10px; color: var(--muted); text-transform: uppercase; }
 
-        .feed-item { background: var(--bg); border-radius: 14px; overflow: hidden; margin-bottom: 14px; border: 1px solid var(--border); }
-        .feed-img { width: 100%; aspect-ratio: 4/3; object-fit: cover; background: #1e293b; display: block; }
-        .feed-info { padding: 10px 12px; }
-        .feed-user { font-weight: 800; font-size: 14px; }
-        .feed-loc { font-size: 11px; color: var(--accent); }
-        .feed-time { font-size: 10px; color: var(--muted); margin-top: 4px; }
+        .route-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .follow-panel { position: absolute; top: 105px; left: 12px; right: 12px; z-index: 1001;
+            padding: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+            display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+        .follow-panel[hidden] { display: none; }
 
         .profile-avatar { width: 88px; height: 88px; border-radius: 44px; background: var(--accent); margin: 0 auto 14px; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 40px; border: 4px solid var(--border); }
         .profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
@@ -163,8 +158,8 @@
             <button class="tab-btn active" data-tab="map">Map</button>
             <button class="tab-btn" data-tab="explore">Explore</button>
             <button class="tab-btn" data-tab="trail">Track</button>
-            <button class="tab-btn" data-tab="community">Community</button>
-            <button class="tab-btn" data-tab="profile">Profile</button>
+            <button class="tab-btn" data-tab="community">Trails</button>
+            <button class="tab-btn" data-tab="profile">Settings</button>
         </nav>
 
         <main class="content">
@@ -199,6 +194,9 @@
                     <button class="hud-btn" id="undo-btn">↩️ Undo</button>
                     <button class="hud-btn danger" id="clear-btn">🗑️ Clear</button>
                     <button class="hud-btn" id="gpx-btn">⬇️ GPX</button>
+                    <button class="hud-btn" id="save-route-btn">Save trail</button>
+                    <button class="hud-btn" id="share-track-btn">Share GPX</button>
+                    <button class="hud-btn" id="publish-track-btn">Publish</button>
                 </div>
                 <div id="map-trail"></div>
                 <div class="track-stats">
@@ -207,31 +205,37 @@
                     <div><b id="st-alt">–</b><span>m alt</span></div>
                     <div><b id="st-time">0:00</b><span>time</span></div>
                 </div>
-                <div class="map-fab"><button class="fab-btn" id="photo-btn" title="Share a photo">📸</button></div>
+                <div id="follow-panel" class="follow-panel" hidden>
+                    <span id="follow-status" aria-live="polite"></span>
+                    <button class="hud-btn" id="stop-follow-btn">Stop follow</button>
+                </div>
             </section>
 
             <section class="tab-content" id="community-tab">
                 <div class="scroll-container">
                     <div class="card-section">
-                        <h3>Community Treks</h3>
-                        <div id="community-feed"><p class="muted" style="text-align:center; padding:20px;">Loading…</p></div>
+                        <h3>Trail library</h3>
+                        <p class="muted" id="destination-label"></p>
+                        <div class="route-actions">
+                            <button class="hud-btn" id="choose-destination-btn">Choose destination</button>
+                            <button class="hud-btn" id="clear-destination-btn">Clear destination</button>
+                            <button class="hud-btn" id="import-route-btn">Import GPX</button>
+                            <button class="hud-btn" id="refresh-routes-btn">Refresh community</button>
+                        </div>
+                        <input type="file" id="gpx-input" accept=".gpx,application/gpx+xml,application/xml,text/xml" hidden>
+                        <p class="muted" style="margin-top:10px">Choose a destination, then tap the map. Trails ending within 1 km are ranked by length.</p>
+                        <div id="route-list" style="margin-top:16px"></div>
                     </div>
                 </div>
             </section>
 
             <section class="tab-content" id="profile-tab">
                 <div class="scroll-container">
-                    <div class="card-section" style="text-align:center;">
-                        <div class="profile-avatar" id="main-avatar">👤</div>
-                        <h2 id="profile-name">Guest Explorer</h2>
-                        <p id="profile-bio" class="muted" style="margin:6px 0 10px;">Sign in with Google to share photos with the community.</p>
-                        <button class="hud-btn accent wide" id="login-btn">Sign in with Google</button>
-                        <button class="hud-btn wide" id="logout-btn" style="display:none;">Sign out</button>
-                    </div>
-                    <div id="offline-status" class="card-section" style="display:none;">
-                        <h3>Waiting to upload</h3>
-                        <p id="pending-count" class="muted">0 photos</p>
-                        <button class="hud-btn wide" id="sync-btn">Upload now</button>
+                    <div class="card-section">
+                        <h3>Trail server</h3>
+                        <p class="muted">Android users can enter the address of the shared trail server. The web app uses its own server.</p>
+                        <input id="server-url" class="custom-input" type="url" placeholder="https://your-trail-server">
+                        <button id="save-server-btn" class="hud-btn">Save server</button>
                     </div>
                 </div>
             </section>
@@ -251,7 +255,6 @@
     const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
     const nativePlugin = name => (NATIVE && Capacitor.isPluginAvailable(name)) ? Capacitor.registerPlugin(name) : null;
     const BgGeo = nativePlugin('BackgroundGeolocation');          // GPS that keeps running with the screen off
-    const NativeAuth = nativePlugin('FirebaseAuthentication');    // optional native Google sign-in
 
     /* ---------- small helpers ---------- */
     function el(tag, props = {}, children = []) {
@@ -283,58 +286,14 @@
         });
     }
 
-    /* ---------- photo queue in IndexedDB (localStorage is too small for photos) ---------- */
-    const PhotoQueue = {
-        db: null,
-        open() {
-            if (this.db) return Promise.resolve(this.db);
-            return new Promise((resolve, reject) => {
-                const req = indexedDB.open('jkl-trekker', 1);
-                req.onupgradeneeded = () => req.result.createObjectStore('uploads', { keyPath: 'id', autoIncrement: true });
-                req.onsuccess = () => resolve(this.db = req.result);
-                req.onerror = () => reject(req.error);
-            });
-        },
-        async run(mode, fn) {
-            const db = await this.open();
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction('uploads', mode);
-                const req = fn(tx.objectStore('uploads'));
-                tx.oncomplete = () => resolve(req && req.result);
-                tx.onerror = () => reject(tx.error);
-            });
-        },
-        add(item) { return this.run('readwrite', s => s.add(item)); },
-        all() { return this.run('readonly', s => s.getAll()); },
-        remove(id) { return this.run('readwrite', s => s.delete(id)); }
-    };
-
-    /* Shrink a camera photo to max 1600 px JPEG so uploads are fast on mountain networks. */
-    async function compressImage(file, maxSide = 1600, quality = 0.8) {
-        try {
-            const bmp = await createImageBitmap(file);
-            const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-            const canvas = el('canvas');
-            canvas.width = Math.round(bmp.width * scale);
-            canvas.height = Math.round(bmp.height * scale);
-            canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
-            return await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality)) || file;
-        } catch (e) {
-            return file; // unsupported format: upload as is
-        }
-    }
-
     class JKTrekApp {
         constructor() {
             this.peaks = [];
             this.peakLayer = null;
             this.markersById = new Map();
             this.boundaryLayer = null;
-            this.user = null;
-            this.firebaseReady = false;
-            this.supabase = null;
-            this.syncing = false;
-            this.track = { points: [], startedAt: null, recording: false, drawing: false, watchId: null };
+            this.track = { points: [], startedAt: null, elapsedMs: 0, recording: false, drawing: false, watchId: null };
+            this.recordSession = 0;
             this.wakeLock = null;
             this.meMarker = null;
             this.meCircle = null;
@@ -344,12 +303,11 @@
             try {
                 this.setupUI();
                 this.initMaps();
+                this.setupTrails();
                 await this.loadData();
                 this.restoreTrack();
                 this.updateNetStatus();
                 this.registerServiceWorker();
-                await this.initOnlineServices();
-                await this.refreshQueueUI();
             } catch (e) {
                 console.error(e);
                 this.toast('Something went wrong while loading: ' + e.message, 'danger');
@@ -371,19 +329,11 @@
             $('undo-btn').onclick = () => this.undoPoint();
             $('clear-btn').onclick = () => this.clearTrack();
             $('gpx-btn').onclick = () => this.exportGPX();
-            $('photo-btn').onclick = () => this.capturePhoto();
 
-            $('login-btn').onclick = () => this.signIn();
-            $('logout-btn').onclick = () => {
-                if (NativeAuth) NativeAuth.signOut().catch(() => {});
-                if (this.firebaseReady) firebase.auth().signOut();
-            };
-            $('sync-btn').onclick = () => this.syncQueue(true);
-
-            window.addEventListener('online', () => { this.updateNetStatus(); this.toast('Back online'); this.syncQueue(); });
+            window.addEventListener('online', () => { this.updateNetStatus(); this.toast('Back online'); });
             window.addEventListener('offline', () => { this.updateNetStatus(); this.toast('Offline — map, peaks and tracking still work', 'muted'); });
             document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible' && this.track.recording) this.requestWakeLock();
+                if (document.visibilityState === 'visible' && (this.track.recording || this.followRoute)) this.requestWakeLock();
             });
         }
 
@@ -401,7 +351,7 @@
                     else if (this.regionBounds) this.mapTrail.fitBounds(this.regionBounds);
                 }
             });
-            if (name === 'community') this.loadCommunityFeed();
+            if (name === 'community') { this.renderRoutes(); this.loadCommunityRoutes(); }
         }
 
         toast(msg, type = 'accent') {
@@ -517,7 +467,7 @@
                     .map(([k, v]) => el('div', { class: 'detail-line' }, [el('span', { text: k }), el('span', { text: v })])),
                 el('div', { class: 'popup-actions' }, [
                     el('a', NATIVE ? { href: nav, text: 'Directions' } : { href: nav, target: '_blank', rel: 'noopener', text: 'Directions' }),
-                    el('button', { class: 'secondary', text: 'Plan on Track', onclick: () => this.planTo(p) })
+                    el('button', { class: 'secondary', text: 'Find trails', onclick: () => { this.map.closePopup(); this.setDestination(p.latitude, p.longitude); } })
                 ])
             ]);
             return box;
@@ -556,18 +506,6 @@
             }, 50);
         }
 
-        planTo(p) {
-            this.map.closePopup();
-            this.switchTab('trail');
-            this.trailViewSet = true;
-            setTimeout(() => {
-                this.mapTrail.setView([p.latitude, p.longitude], 12);
-                L.circleMarker([p.latitude, p.longitude], { radius: 8, color: '#f59e0b', weight: 3, fillOpacity: 0 })
-                    .bindTooltip(p.name).addTo(this.mapTrail);
-                this.toast('Tap ✏️ Draw, then tap the map to sketch your route');
-            }, 50);
-        }
-
         centerOnLocation() {
             this.toast('Finding your location…');
             getPosition().then(pos => {
@@ -587,10 +525,12 @@
 
         /* ---------- track recording ---------- */
         startRecording() {
-            if (!navigator.geolocation) return this.toast('GPS not supported on this device', 'danger');
+            if (!BgGeo && !navigator.geolocation) return this.toast('GPS not supported on this device', 'danger');
+            this.stopFollowing();
             if (this.track.drawing) this.toggleDrawing();
             this.track.recording = true;
-            this.track.startedAt = this.track.startedAt || Date.now();
+            this.track.startedAt = Date.now();
+            const session = ++this.recordSession;
             $('record-btn').textContent = '■ Stop';
             $('record-btn').classList.add('recording');
             this.timer = setInterval(() => this.updateStats(), 1000);
@@ -603,12 +543,21 @@
                     stale: false,
                     distanceFilter: 5
                 }, (loc, err) => {
+                    if (session !== this.recordSession) return;
                     if (err) return this.onNativeGpsError(err);
                     this.onGpsFix({
                         coords: { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, altitude: loc.altitude },
                         timestamp: loc.time || Date.now()
                     });
-                }).then(id => { this.track.watchId = id; });
+                }).then(id => {
+                    if (session !== this.recordSession) BgGeo.removeWatcher({ id }).catch(() => {});
+                    else this.track.watchId = id;
+                }).catch(() => {
+                    if (session === this.recordSession) {
+                        this.stopRecording();
+                        this.toast('Could not start GPS recording', 'danger');
+                    }
+                });
                 this.toast('Recording — keeps going with the screen off or in other apps.');
                 return;
             }
@@ -638,6 +587,10 @@
         }
 
         stopRecording() {
+            this.recordSession++;
+            if (this.track.recording && this.track.startedAt)
+                this.track.elapsedMs += Date.now() - this.track.startedAt;
+            this.track.startedAt = null;
             if (BgGeo) { if (this.track.watchId != null) BgGeo.removeWatcher({ id: this.track.watchId }); }
             else navigator.geolocation.clearWatch(this.track.watchId);
             this.track.watchId = null;
@@ -655,6 +608,7 @@
         }
 
         onGpsFix(pos) {
+            if (!this.track.recording) return;
             const c = pos.coords;
             if (c.accuracy > 50) return; // ignore poor fixes
             const pt = { lat: c.latitude, lng: c.longitude, ele: c.altitude, time: pos.timestamp };
@@ -676,7 +630,7 @@
             this.track.points.push(pt);
             this.redrawTrack();
             if (follow) this.mapTrail.panTo([pt.lat, pt.lng]);
-            if (NATIVE || this.track.points.length % 10 === 0) this.saveTrack();
+            this.saveTrack();
         }
 
         undoPoint() {
@@ -692,6 +646,7 @@
             if (this.track.recording) this.stopRecording();
             this.track.points = [];
             this.track.startedAt = null;
+            this.track.elapsedMs = 0;
             this.redrawTrack();
             this.saveTrack();
             this.toast('Track cleared');
@@ -728,15 +683,16 @@
             $('st-dist').textContent = (s.dist / 1000).toFixed(2);
             $('st-gain').textContent = fmtInt(s.gain);
             $('st-alt').textContent = s.alt != null ? fmtInt(s.alt) : '–';
-            $('st-time').textContent = this.track.startedAt && this.track.recording
-                ? fmtDuration(Date.now() - this.track.startedAt)
-                : (this.track.points.length > 1 && this.track.points[0].time
-                    ? fmtDuration(this.track.points[this.track.points.length - 1].time - this.track.points[0].time) : '0:00');
+            const elapsed = this.track.elapsedMs + (this.track.startedAt && this.track.recording
+                ? Date.now() - this.track.startedAt : 0);
+            $('st-time').textContent = fmtDuration(Math.max(0, elapsed));
         }
 
         saveTrack() {
             try {
-                localStorage.setItem(TRACK_KEY, JSON.stringify({ points: this.track.points, startedAt: this.track.startedAt }));
+                const elapsedMs = this.track.elapsedMs + (this.track.startedAt && this.track.recording
+                    ? Date.now() - this.track.startedAt : 0);
+                localStorage.setItem(TRACK_KEY, JSON.stringify({ points: this.track.points, elapsedMs }));
             } catch (e) { this.toast('Could not save track: storage full', 'danger'); }
         }
 
@@ -745,7 +701,7 @@
                 const saved = JSON.parse(localStorage.getItem(TRACK_KEY) || 'null');
                 if (saved && Array.isArray(saved.points) && saved.points.length) {
                     this.track.points = saved.points;
-                    this.track.startedAt = saved.startedAt;
+                    this.track.elapsedMs = Number.isFinite(saved.elapsedMs) ? saved.elapsedMs : 0;
                     this.redrawTrack();
                 }
             } catch (e) { /* corrupt data: ignore */ }
@@ -774,196 +730,6 @@ ${trkpts}
             setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         }
 
-        /* ---------- online services: Firebase auth/Firestore + Supabase storage ---------- */
-        async initOnlineServices() {
-            if (typeof firebase === 'undefined') {
-                $('login-btn').disabled = true;
-                $('profile-bio').textContent = 'Sign-in needs an internet connection. Reopen the app when online.';
-                $('community-feed').replaceChildren(el('p', { class: 'muted', text: 'Community feed is not available offline.' }));
-                return;
-            }
-            try {
-                firebase.initializeApp(CFG.firebase);
-                this.firebaseReady = true;
-                if (typeof supabase !== 'undefined') this.supabase = supabase.createClient(CFG.supabase.url, CFG.supabase.key);
-            } catch (e) {
-                console.error('Firebase init failed', e);
-                return;
-            }
-
-            firebase.auth().onAuthStateChanged(user => {
-                this.user = user;
-                this.updateProfileUI();
-                if (user) this.syncQueue();
-            });
-
-            // Finish a redirect sign-in (used on phones where popups are blocked)
-            if (!NATIVE) firebase.auth().getRedirectResult()
-                .then(r => r && r.user && this.toast(`Welcome, ${r.user.displayName || 'trekker'}!`))
-                .catch(e => this.authError(e));
-
-            this.loadCommunityFeed();
-        }
-
-        async signIn() {
-            if (!this.firebaseReady) return this.toast('Sign-in is not available offline', 'muted');
-            if (NATIVE) {
-                // Google blocks sign-in pages inside app WebViews, so the app needs the native plugin.
-                if (!NativeAuth) return this.toast('Google sign-in in the app needs one extra setup step (see BUILD_ANDROID.md)', 'muted');
-                try {
-                    const r = await NativeAuth.signInWithGoogle();
-                    const cred = firebase.auth.GoogleAuthProvider.credential(r.credential && r.credential.idToken);
-                    await firebase.auth().signInWithCredential(cred);
-                } catch (e) { this.authError(e); }
-                return;
-            }
-            const provider = new firebase.auth.GoogleAuthProvider();
-            firebase.auth().signInWithPopup(provider).catch(e => {
-                if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) {
-                    return firebase.auth().signInWithRedirect(provider);
-                }
-                this.authError(e);
-            });
-        }
-
-        authError(e) {
-            if (!e || e.code === 'auth/popup-closed-by-user') return;
-            const msg = e.code === 'auth/unauthorized-domain'
-                ? 'This website is not in Firebase Authorized domains'
-                : (e.message || 'Sign-in failed');
-            this.toast(msg, 'danger');
-        }
-
-        updateProfileUI() {
-            const u = this.user;
-            const name = (u && (u.displayName || u.email)) || 'Guest Explorer';
-            $('login-btn').style.display = u ? 'none' : 'flex';
-            $('logout-btn').style.display = u ? 'flex' : 'none';
-            $('profile-name').textContent = name;
-            $('profile-bio').textContent = u ? 'Photos you take on the Track tab are shared with the community.' : 'Sign in with Google to share photos with the community.';
-            $('user-mini').style.display = u ? 'flex' : 'none';
-            $('header-user-name').textContent = name.split(' ')[0];
-            const avatar = $('main-avatar');
-            if (u && u.photoURL) {
-                avatar.replaceChildren(el('img', { src: u.photoURL, alt: '', referrerpolicy: 'no-referrer' }));
-                $('header-avatar').src = u.photoURL;
-            } else {
-                avatar.textContent = '👤';
-                $('header-avatar').removeAttribute('src');
-            }
-        }
-
-        capturePhoto() {
-            if (!this.user) {
-                this.toast('Sign in on the Profile tab to share photos', 'muted');
-                return this.switchTab('profile');
-            }
-            const input = el('input', { type: 'file', accept: 'image/*', capture: 'environment' });
-            input.onchange = async () => {
-                const file = input.files[0];
-                if (!file) return;
-                let lat, lng, elev = null;
-                try {
-                    const pos = await getPosition(15000);
-                    ({ latitude: lat, longitude: lng } = pos.coords);
-                    elev = pos.coords.altitude != null ? Math.round(pos.coords.altitude) : null;
-                } catch (e) {
-                    const last = this.track.points[this.track.points.length - 1];
-                    if (!last) return this.toast('Need a GPS fix to tag the photo location', 'danger');
-                    ({ lat, lng } = last); elev = last.ele != null ? Math.round(last.ele) : null;
-                }
-                const blob = await compressImage(file);
-                await PhotoQueue.add({
-                    blob,
-                    meta: { userId: this.user.uid, userName: this.user.displayName || 'Trekker', lat, lng, elev, time: Date.now() }
-                });
-                await this.refreshQueueUI();
-                if (navigator.onLine) this.syncQueue(true);
-                else this.toast('Saved on this device. It will upload when you are back online.');
-            };
-            input.click();
-        }
-
-        async uploadOne(item) {
-            if (!this.supabase) throw new Error('Photo storage not reachable');
-            const path = `${item.meta.userId}/${item.meta.time}.jpg`;
-            const { error } = await this.supabase.storage.from(CFG.supabase.bucket)
-                .upload(path, item.blob, { contentType: 'image/jpeg', upsert: false });
-            if (error) throw error;
-            const { data } = this.supabase.storage.from(CFG.supabase.bucket).getPublicUrl(path);
-            await firebase.firestore().collection('community_treks').add({
-                ...item.meta,
-                imageUrl: data.publicUrl,
-                createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
-        }
-
-        async syncQueue(showResult = false) {
-            if (this.syncing || !navigator.onLine || !this.user || !this.firebaseReady) return;
-            this.syncing = true;
-            let done = 0, failed = 0;
-            try {
-                for (const item of await PhotoQueue.all()) {
-                    if (item.meta.userId !== this.user.uid) continue;
-                    try {
-                        this.toast('Uploading photo…');
-                        await this.uploadOne(item);
-                        await PhotoQueue.remove(item.id); // only removed after a successful upload
-                        done++;
-                    } catch (e) {
-                        console.error('Upload failed', e);
-                        failed++;
-                        this.toast('Upload failed: ' + (e.message || e), 'danger');
-                        break; // try again later instead of hammering a bad connection
-                    }
-                }
-            } finally {
-                this.syncing = false;
-                await this.refreshQueueUI();
-            }
-            if (done) { this.toast(`${done} photo${done > 1 ? 's' : ''} shared with the community`); this.loadCommunityFeed(); }
-            else if (showResult && !failed) this.toast('Nothing to upload');
-        }
-
-        async refreshQueueUI() {
-            let n = 0;
-            try { n = (await PhotoQueue.all()).length; } catch (e) { /* IndexedDB blocked (private mode) */ }
-            $('offline-status').style.display = n ? 'block' : 'none';
-            $('pending-count').textContent = `${n} photo${n === 1 ? '' : 's'} waiting`;
-        }
-
-        loadCommunityFeed() {
-            if (!this.firebaseReady) return;
-            const feed = $('community-feed');
-            firebase.firestore().collection('community_treks').orderBy('time', 'desc').limit(30).get()
-                .then(snap => {
-                    if (snap.empty && snap.metadata.fromCache) return feed.replaceChildren(el('p', { class: 'muted', text: 'Could not reach the server. Check your connection.' }));
-                    if (snap.empty) return feed.replaceChildren(el('p', { class: 'muted', text: 'No photos yet. Be the first to share one from the Track tab!' }));
-                    const items = [];
-                    snap.forEach(doc => {
-                        const d = doc.data();
-                        if (typeof d.imageUrl !== 'string' || !d.imageUrl.startsWith(CFG.supabase.url + '/')) return;
-                        const loc = Number.isFinite(d.lat) && Number.isFinite(d.lng) ? `📍 ${d.lat.toFixed(3)}, ${d.lng.toFixed(3)}` : '';
-                        const ele = Number.isFinite(d.elev) ? ` · 🏔️ ${fmtInt(d.elev)} m` : '';
-                        items.push(el('div', { class: 'feed-item' }, [
-                            el('img', { class: 'feed-img', src: d.imageUrl, alt: 'Trek photo', loading: 'lazy' }),
-                            el('div', { class: 'feed-info' }, [
-                                el('div', { class: 'feed-user', text: String(d.userName || 'Trekker').slice(0, 60) }),
-                                el('div', { class: 'feed-loc', text: loc + ele }),
-                                el('div', { class: 'feed-time', text: Number.isFinite(d.time) ? new Date(d.time).toLocaleString() : '' })
-                            ])
-                        ]));
-                    });
-                    feed.replaceChildren(...items);
-                })
-                .catch(e => {
-                    console.error('Feed error', e);
-                    feed.replaceChildren(el('p', { class: 'muted', text: e.code === 'permission-denied'
-                        ? 'Community feed is unavailable (database rules).'
-                        : 'Could not load the community feed. Check your connection.' }));
-                });
-        }
-
         registerServiceWorker() {
             if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
             navigator.serviceWorker.register('service-worker.js').then(reg => {
@@ -978,6 +744,8 @@ ${trkpts}
             }).catch(e => console.warn('Service worker not registered', e));
         }
     }
+
+    Object.assign(JKTrekApp.prototype, TrailUI);
 
     window.addEventListener('DOMContentLoaded', () => {
         if (typeof L === 'undefined') {

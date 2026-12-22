@@ -20,6 +20,7 @@ tools/input/
 
 # Node / Firebase
 node_modules/
+server/data/
 .firebase/
 firebase-debug.log
 firestore-debug.log
