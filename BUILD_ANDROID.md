@@ -17,7 +17,7 @@ Install Node.js 24, Android SDK 36, Build Tools 35 and 36, and JDK 21. From the 
 
 ```powershell
 npm install
-npx cap sync android
+npm run android:sync
 cd android
 .\gradlew.bat :app:assembleDebug
 ```

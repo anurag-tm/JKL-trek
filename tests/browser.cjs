@@ -9,10 +9,16 @@ const server = service.app;
   try {
     browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ||
       'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
-    const context = await browser.newContext({ permissions: ['geolocation'],
+    const context = await browser.newContext({ serviceWorkers: 'block', permissions: ['geolocation'],
       geolocation: { latitude: 34, longitude: 75 } });
     await context.addInitScript(() => {
       Object.defineProperty(navigator, 'canShare', { value: () => false });
+      // Emulate APIs missing in older Android WebViews before the app loads.
+      Promise.allSettled = undefined;
+      Element.prototype.replaceChildren = undefined;
+      Element.prototype.append = undefined;
+      Blob.prototype.text = undefined;
+      window.fetch = undefined;
     });
     await context.route('**/*', route => {
       const u = new URL(route.request().url());
@@ -56,6 +62,11 @@ const server = service.app;
     await page.locator('#clear-destination-btn').click();
     await page.getByText('Recorded trail', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
+    const broken = await context.newPage();
+    await broken.route('**/app.compat.js', route => route.abort());
+    await broken.goto('http://127.0.0.1:' + listener.address().port);
+    await broken.getByRole('button', { name: 'Retry' }).waitFor();
+    await broken.close();
     console.log('Browser trail import, GPS recording, sharing, ranking and live follow passed');
   } finally {
     if (browser) await browser.close();

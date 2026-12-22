@@ -1,6 +1,6 @@
 /* JKL Trekker service worker: offline app shell, data and recently viewed map tiles.
    Bump VERSION whenever app files change so phones pick up the new version. */
-const VERSION = 'v6-trail-server';
+const VERSION = 'v7-webview-startup';
 const SHELL_CACHE = `jkl-shell-${VERSION}`;
 const RUNTIME_CACHE = `jkl-runtime-${VERSION}`;
 const TILE_CACHE = 'jkl-tiles';          // kept across versions
@@ -11,8 +11,9 @@ const SHELL = [
   './',
   'index.html',
   'config.js',
-  'route-core.js',
-  'trail-ui.js',
+  'polyfills.js',
+  'route-core.compat.js',
+  'app.compat.js',
   'manifest.json',
   'vendor/leaflet/leaflet.js',
   'vendor/leaflet/leaflet.css',
