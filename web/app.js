@@ -6,7 +6,22 @@
 
     // Running inside the Android app (Capacitor)? Then use native plugins when present.
     const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
-    const nativePlugin = name => (NATIVE && Capacitor.isPluginAvailable(name)) ? Capacitor.registerPlugin(name) : null;
+    // The app has no bundler, so @capacitor/core's registerPlugin is usually missing. Fall back to the
+    // plugin objects Capacitor Android injects, and make every method return a Promise.
+    const nativePlugin = name => {
+        if (!NATIVE || !Capacitor.isPluginAvailable(name)) return null;
+        if (typeof Capacitor.registerPlugin === 'function') return Capacitor.registerPlugin(name);
+        const target = Capacitor.Plugins && Capacitor.Plugins[name];
+        if (!target) return null;
+        const wrapper = {};
+        Object.keys(target).forEach(key => {
+            const fn = target[key];
+            wrapper[key] = typeof fn !== 'function' ? fn : (...args) => {
+                try { return Promise.resolve(fn.apply(target, args)); } catch (e) { return Promise.reject(e); }
+            };
+        });
+        return wrapper;
+    };
     const BgGeo = nativePlugin('BackgroundGeolocation');          // GPS that keeps running with the screen off
 
     /* ---------- small helpers ---------- */
@@ -273,10 +288,21 @@
 
         showPeak(p) {
             this.switchTab('map');
+            // Wait until the map tab is visible and sized, then jump straight to the summit.
             setTimeout(() => {
-                this.map.flyTo([p.latitude, p.longitude], 12, { duration: 0.8 });
-                this.map.once('moveend', () => { const m = this.markersById.get(p.id); m && m.openPopup(); });
-            }, 50);
+                const map = this.map, ll = [p.latitude, p.longitude];
+                map.invalidateSize();
+                map.setView(ll, 13, { animate: false });
+                if (this.selectedPeakMarker) map.removeLayer(this.selectedPeakMarker);
+                this.selectedPeakMarker = L.marker(ll, {
+                    icon: L.divIcon({ className: 'sel-peak', html: '<div class="sel-peak-pin"></div>', iconSize: [28, 28], iconAnchor: [14, 14] }),
+                    zIndexOffset: 1000
+                }).addTo(map);
+                this.selectedPeakMarker.bindTooltip(fmtInt(p.elevation) + ' m',
+                    { permanent: true, direction: 'bottom', offset: [0, 14], className: 'sel-peak-label' });
+                const m = this.markersById.get(p.id);
+                if (m) m.openPopup(); else L.popup().setLatLng(ll).setContent(this.popupFor(p)).openOn(map);
+            }, 120);
         }
 
         centerOnLocation() {

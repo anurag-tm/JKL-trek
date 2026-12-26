@@ -21,9 +21,281 @@ function _regenerator() { var e, t, r = "function" == typeof Symbol ? Symbol : {
 function _regeneratorDefine2(e, r, n, t) { var i = Object.defineProperty; try { i({}, "", {}); } catch (e) { i = 0; } _regeneratorDefine2 = function _regeneratorDefine(e, r, n, t) { function o(r, n) { _regeneratorDefine2(e, r, function (e) { return this._invoke(r, n, e); }); } r ? i ? i(e, r, { value: n, enumerable: !t, configurable: !t, writable: !t }) : e[r] = n : (o("next", 0), o("throw", 1), o("return", 2)); }, _regeneratorDefine2(e, r, n, t); }
 function asyncGeneratorStep(n, t, e, r, o, a, c) { try { var i = n[a](c), u = i.value; } catch (n) { return void e(n); } i.done ? t(u) : Promise.resolve(u).then(r, o); }
 function _asyncToGenerator(n) { return function () { var t = this, e = arguments; return new Promise(function (r, o) { var a = n.apply(t, e); function _next(n) { asyncGeneratorStep(a, r, o, _next, _throw, "next", n); } function _throw(n) { asyncGeneratorStep(a, r, o, _next, _throw, "throw", n); } _next(void 0); }); }; }
+window.TrailVoice = {
+  audio: null,
+  queue: [],
+  lang: function lang() {
+    var v = localStorage.getItem('jkl_voice_lang');
+    return v === 'en' || v === 'off' ? v : 'hi';
+  },
+  vibrate: function vibrate(pattern) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(pattern);
+    } catch (e) {}
+  },
+  say: function say(key) {
+    var _this = this;
+    var lang = this.lang();
+    this.vibrate(key === 'off_route' ? [300, 150, 300] : 180);
+    if (lang === 'off') return;
+    if (!this.audio) {
+      this.audio = new Audio();
+      this.audio.preload = 'auto';
+      this.audio.addEventListener('ended', function () {
+        return _this.next();
+      });
+      this.audio.addEventListener('error', function () {
+        return _this.next();
+      });
+    }
+    this.queue.push('audio/' + lang + '/' + key + '.mp3');
+    if (this.queue.length > 2) this.queue.splice(0, this.queue.length - 2);
+    if (this.audio.paused || this.audio.ended) this.next();
+  },
+  next: function next() {
+    var _this2 = this;
+    var src = this.queue.shift();
+    if (!src) return;
+    this.audio.src = src;
+    var played = this.audio.play();
+    if (played && played.catch) played.catch(function () {
+      return _this2.next();
+    });
+  },
+  stop: function stop() {
+    this.queue = [];
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+    }
+  }
+};
+window.TrailGuide = {
+  create: function create(points) {
+    return {
+      cues: TrailRoutes.turns(points),
+      next: 0,
+      off: false,
+      offSince: 0,
+      offSaid: 0,
+      arrived: false,
+      fixes: 0
+    };
+  },
+  cueKey: function cueKey(c) {
+    return c.kind === 'turn' ? c.dir : c.kind + '_' + c.dir;
+  },
+  cueText: function cueText(c) {
+    var hi = TrailVoice.lang() === 'hi';
+    var words = hi ? {
+      left: 'बाएँ मुड़िए',
+      right: 'दाएँ मुड़िए',
+      slight_left: 'हल्का बाएँ',
+      slight_right: 'हल्का दाएँ',
+      sharp_left: 'तेज़ बाएँ मोड़',
+      sharp_right: 'तेज़ दाएँ मोड़'
+    } : {
+      left: 'Turn left',
+      right: 'Turn right',
+      slight_left: 'Bear left',
+      slight_right: 'Bear right',
+      sharp_left: 'Sharp left',
+      sharp_right: 'Sharp right'
+    };
+    return (c.dir === 'left' ? '↰ ' : '↱ ') + words[this.cueKey(c)];
+  },
+  update: function update(g, p, now) {
+    g.fixes++;
+    var OFF = 50,
+      BACK = 30,
+      AHEAD = 60;
+    if (!g.off && p.offRoute > OFF && g.fixes > 1) {
+      g.off = true;
+      g.offSince = now;
+      g.offSaid = now;
+      TrailVoice.say('off_route');
+    } else if (g.off && p.offRoute < BACK) {
+      g.off = false;
+      TrailVoice.say('back_on_route');
+    } else if (g.off && now - g.offSaid > 60000) {
+      g.offSaid = now;
+      TrailVoice.say('off_route');
+    }
+    if (g.off) return {
+      text: (TrailVoice.lang() === 'hi' ? 'रास्ते से ' : 'Off trail by ') + Math.round(p.offRoute) + ' m',
+      warn: true
+    };
+    while (g.next < g.cues.length && g.cues[g.next].at < p.traveled - 10) g.next++;
+    var cue = g.cues[g.next];
+    if (!g.arrived && p.remaining < 25) {
+      g.arrived = true;
+      TrailVoice.say('arrived');
+    }
+    if (g.arrived) return {
+      text: TrailVoice.lang() === 'hi' ? '🏁 मंज़िल पर पहुँच गए' : '🏁 Arrived',
+      warn: false
+    };
+    if (!cue) return {
+      text: '',
+      warn: false
+    };
+    var ahead = Math.max(0, cue.at - p.traveled);
+    if (ahead <= AHEAD && !cue.said) {
+      cue.said = true;
+      TrailVoice.say(this.cueKey(cue));
+    }
+    if (cue.said && ahead < 8) g.next++;
+    return ahead <= 400 ? {
+      text: this.cueText(cue) + ' · ' + Math.round(ahead) + ' m',
+      warn: false
+    } : {
+      text: '',
+      warn: false
+    };
+  }
+};
+window.TrailGroups = {
+  alphabet: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
+  normalize: function normalize(code) {
+    return String(code || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  },
+  valid: function valid(code) {
+    return /^[A-Z0-9-]{8,40}$/.test(code);
+  },
+  generate: function generate() {
+    var _this3 = this;
+    var bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return 'JKL-' + Array.from(bytes, function (b) {
+      return _this3.alphabet[b % _this3.alphabet.length];
+    }).join('');
+  },
+  url: function url(code, query) {
+    var fb = (window.APP_CONFIG || {}).firebase || {};
+    return 'https://firestore.googleapis.com/v1/projects/' + fb.projectId + '/databases/(default)/documents/groups/' + encodeURIComponent(code) + '/trails?' + (query ? query + '&' : '') + 'key=' + encodeURIComponent(fb.apiKey);
+  },
+  request: function request(url, options) {
+    return _asyncToGenerator(_regenerator().m(function _callee() {
+      var response, msg, j, _t, _t2;
+      return _regenerator().w(function (_context) {
+        while (1) switch (_context.p = _context.n) {
+          case 0:
+            _context.p = 0;
+            _context.n = 1;
+            return fetch(url, options);
+          case 1:
+            response = _context.v;
+            _context.n = 3;
+            break;
+          case 2:
+            _context.p = 2;
+            _t = _context.v;
+            throw new Error('No internet connection');
+          case 3:
+            if (response.ok) {
+              _context.n = 8;
+              break;
+            }
+            msg = 'Server returned ' + response.status;
+            _context.p = 4;
+            _context.n = 5;
+            return response.json();
+          case 5:
+            j = _context.v;
+            if (j.error && j.error.message) msg = j.error.message;
+            _context.n = 7;
+            break;
+          case 6:
+            _context.p = 6;
+            _t2 = _context.v;
+          case 7:
+            if (response.status === 403) msg = 'The group database is locked. Publish the Firestore rules (see README).';
+            throw new Error(msg);
+          case 8:
+            return _context.a(2, response.json());
+        }
+      }, _callee, null, [[4, 6], [0, 2]]);
+    }))();
+  },
+  list: function list(code) {
+    var _this4 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee2() {
+      var data;
+      return _regenerator().w(function (_context2) {
+        while (1) switch (_context2.n) {
+          case 0:
+            _context2.n = 1;
+            return _this4.request(_this4.url(code, 'pageSize=100&orderBy=createdAt%20desc'));
+          case 1:
+            data = _context2.v;
+            return _context2.a(2, (data.documents || []).map(function (doc) {
+              var f = doc.fields || {};
+              var pts = [];
+              try {
+                pts = JSON.parse(f.points.stringValue).map(function (a) {
+                  return {
+                    lat: a[0],
+                    lng: a[1],
+                    ele: a[2] == null ? null : a[2],
+                    time: null
+                  };
+                });
+              } catch (e) {
+                pts = [];
+              }
+              return {
+                id: doc.name.split('/').pop(),
+                name: f.name ? f.name.stringValue : 'Trail',
+                author: f.author ? f.author.stringValue : '',
+                createdAt: f.createdAt ? Number(f.createdAt.integerValue) : 0,
+                points: pts
+              };
+            }));
+        }
+      }, _callee2);
+    }))();
+  },
+  publish: function publish(code, route, author) {
+    var _this5 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee3() {
+      var pts, body;
+      return _regenerator().w(function (_context3) {
+        while (1) switch (_context3.n) {
+          case 0:
+            pts = route.points.map(function (p) {
+              return [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lng * 1e6) / 1e6, Number.isFinite(p.ele) ? Math.round(p.ele * 10) / 10 : null];
+            });
+            body = {
+              fields: {
+                name: {
+                  stringValue: route.name
+                },
+                points: {
+                  stringValue: JSON.stringify(pts)
+                },
+                createdAt: {
+                  integerValue: String(Date.now())
+                },
+                author: {
+                  stringValue: (author || 'Trekker').slice(0, 40)
+                }
+              }
+            };
+            return _context3.a(2, _this5.request(_this5.url(code), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(body)
+            }));
+        }
+      }, _callee3);
+    }))();
+  }
+};
 window.TrailUI = {
   setupTrails: function setupTrails() {
-    var _this = this;
+    var _this6 = this;
     this.routes = [];
     this.communityRoutes = [];
     this.destination = null;
@@ -51,55 +323,55 @@ window.TrailUI = {
       this.toast('Could not read saved trails', 'danger');
     }
     $('save-route-btn').onclick = function () {
-      return _this.saveCurrentRoute();
+      return _this6.saveCurrentRoute();
     };
     $('share-track-btn').onclick = function () {
-      return _this.shareCurrentRoute();
+      return _this6.shareCurrentRoute();
     };
     $('import-route-btn').onclick = function () {
       return $('gpx-input').click();
     };
     $('gpx-input').onchange = function () {
-      var _ref = _asyncToGenerator(_regenerator().m(function _callee(e) {
+      var _ref = _asyncToGenerator(_regenerator().m(function _callee4(e) {
         var file;
-        return _regenerator().w(function (_context) {
-          while (1) switch (_context.n) {
+        return _regenerator().w(function (_context4) {
+          while (1) switch (_context4.n) {
             case 0:
               file = e.target.files[0];
               e.target.value = '';
               if (!file) {
-                _context.n = 1;
+                _context4.n = 1;
                 break;
               }
-              _context.n = 1;
-              return _this.importRoute(file);
+              _context4.n = 1;
+              return _this6.importRoute(file);
             case 1:
-              return _context.a(2);
+              return _context4.a(2);
           }
-        }, _callee);
+        }, _callee4);
       }));
       return function (_x) {
         return _ref.apply(this, arguments);
       };
     }();
     $('choose-destination-btn').onclick = function () {
-      _this.choosingDestination = true;
-      _this.switchTab('map');
-      _this.toast('Tap the map to choose a destination');
+      _this6.choosingDestination = true;
+      _this6.switchTab('map');
+      _this6.toast('Tap the map to choose a destination');
     };
     $('clear-destination-btn').onclick = function () {
-      _this.destination = null;
-      _this.choosingDestination = false;
-      _this.renderRoutes();
+      _this6.destination = null;
+      _this6.choosingDestination = false;
+      _this6.renderRoutes();
     };
     $('refresh-routes-btn').onclick = function () {
-      return _this.loadCommunityRoutes(true);
+      return _this6.loadCommunityRoutes(true);
     };
     $('publish-track-btn').onclick = function () {
-      return _this.publishCurrentRoute();
+      return _this6.publishCurrentRoute();
     };
     $('stop-follow-btn').onclick = function () {
-      return _this.stopFollowing();
+      return _this6.stopFollowing();
     };
     $('server-url').value = localStorage.getItem('jkl_server_url') || '';
     $('save-server-btn').onclick = function () {
@@ -108,14 +380,53 @@ window.TrailUI = {
         var url = new URL(value);
         if (!['http:', 'https:'].includes(url.protocol)) throw new Error();
         localStorage.setItem('jkl_server_url', value);
-        _this.toast('Trail server saved');
+        _this6.toast('Trail server saved');
       } catch (e) {
-        _this.toast('Enter a full server URL', 'danger');
+        _this6.toast('Enter a full server URL', 'danger');
       }
     };
+    $('author-name').value = localStorage.getItem('jkl_author') || '';
+    $('author-name').onchange = function () {
+      return localStorage.setItem('jkl_author', $('author-name').value.trim().slice(0, 40));
+    };
+    $('group-code').value = localStorage.getItem('jkl_group') || '';
+    var setGroup = function setGroup(code) {
+      if (code) localStorage.setItem('jkl_group', code);else localStorage.removeItem('jkl_group');
+      $('group-code').value = code || '';
+      _this6.renderGroupStatus();
+      _this6.communityRoutes = [];
+      _this6.renderRoutes();
+      if (code) _this6.loadCommunityRoutes(true);
+    };
+    $('join-group-btn').onclick = function () {
+      var code = TrailGroups.normalize($('group-code').value);
+      if (!TrailGroups.valid(code)) return _this6.toast('Enter the group code your friend shared, e.g. JKL-7K3QX9PM', 'danger');
+      setGroup(code);
+      _this6.toast('Joined group ' + code);
+    };
+    $('new-group-btn').onclick = function () {
+      if (_this6.groupCode() && !confirm('Leave the current group and create a new one?')) return;
+      setGroup(TrailGroups.generate());
+      _this6.toast('New group created. Share the code with your friends.');
+    };
+    $('leave-group-btn').onclick = function () {
+      if (!_this6.groupCode() || !confirm('Leave this group? Your saved trails stay on this phone.')) return;
+      setGroup('');
+    };
+    $('share-group-btn').onclick = function () {
+      return _this6.shareGroupCode();
+    };
+    $('voice-lang').value = TrailVoice.lang();
+    $('voice-lang').onchange = function () {
+      return localStorage.setItem('jkl_voice_lang', $('voice-lang').value);
+    };
+    $('voice-test-btn').onclick = function () {
+      return TrailVoice.say('left');
+    };
+    this.renderGroupStatus();
     this.map.on('click', function (e) {
-      if (!_this.choosingDestination) return;
-      _this.setDestination(e.latlng.lat, e.latlng.lng);
+      if (!_this6.choosingDestination) return;
+      _this6.setDestination(e.latlng.lat, e.latlng.lng);
     });
     this.renderRoutes();
   },
@@ -179,59 +490,59 @@ window.TrailUI = {
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + '<gpx version="1.1" creator="JKL Trekker" xmlns="http://www.topografix.com/GPX/1/1">' + '<trk><name>' + name + '</name><trkseg>' + points + '</trkseg></trk></gpx>';
   },
   shareCurrentRoute: function shareCurrentRoute() {
-    var _this2 = this;
-    return _asyncToGenerator(_regenerator().m(function _callee2() {
+    var _this7 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee5() {
       var name;
-      return _regenerator().w(function (_context2) {
-        while (1) switch (_context2.n) {
+      return _regenerator().w(function (_context5) {
+        while (1) switch (_context5.n) {
           case 0:
-            if (!_this2.track.recording) {
-              _context2.n = 1;
+            if (!_this7.track.recording) {
+              _context5.n = 1;
               break;
             }
-            return _context2.a(2, _this2.toast('Stop recording before sharing', 'muted'));
+            return _context5.a(2, _this7.toast('Stop recording before sharing', 'muted'));
           case 1:
-            if (!(_this2.track.points.length < 2)) {
-              _context2.n = 2;
+            if (!(_this7.track.points.length < 2)) {
+              _context5.n = 2;
               break;
             }
-            return _context2.a(2, _this2.toast('Record or draw a trail first', 'muted'));
+            return _context5.a(2, _this7.toast('Record or draw a trail first', 'muted'));
           case 2:
             name = prompt('Trail name', 'My trail');
             if (!(name === null)) {
-              _context2.n = 3;
+              _context5.n = 3;
               break;
             }
-            return _context2.a(2);
+            return _context5.a(2);
           case 3:
-            _context2.n = 4;
-            return _this2.shareRoute(_this2.makeRoute(name, _this2.track.points));
+            _context5.n = 4;
+            return _this7.shareRoute(_this7.makeRoute(name, _this7.track.points));
           case 4:
-            return _context2.a(2);
+            return _context5.a(2);
         }
-      }, _callee2);
+      }, _callee5);
     }))();
   },
   shareRoute: function shareRoute(route) {
-    var _this3 = this;
-    return _asyncToGenerator(_regenerator().m(function _callee3() {
-      var gpx, filename, fs, share, result, file, url, a, _t;
-      return _regenerator().w(function (_context3) {
-        while (1) switch (_context3.p = _context3.n) {
+    var _this8 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee6() {
+      var gpx, filename, fs, share, result, file, url, a, _t3;
+      return _regenerator().w(function (_context6) {
+        while (1) switch (_context6.p = _context6.n) {
           case 0:
-            gpx = _this3.routeGpx(route);
+            gpx = _this8.routeGpx(route);
             filename = (route.name.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'trail') + '.gpx';
-            _context3.p = 1;
+            _context6.p = 1;
             if (!NATIVE) {
-              _context3.n = 4;
+              _context6.n = 4;
               break;
             }
             fs = nativePlugin('Filesystem'), share = nativePlugin('Share');
             if (!(fs && share)) {
-              _context3.n = 4;
+              _context6.n = 4;
               break;
             }
-            _context3.n = 2;
+            _context6.n = 2;
             return fs.writeFile({
               path: 'shared-trails/' + Date.now() + '-' + filename,
               data: gpx,
@@ -240,15 +551,15 @@ window.TrailUI = {
               recursive: true
             });
           case 2:
-            result = _context3.v;
-            _context3.n = 3;
+            result = _context6.v;
+            _context6.n = 3;
             return share.share({
               title: route.name,
               url: result.uri,
               dialogTitle: 'Share trail'
             });
           case 3:
-            return _context3.a(2);
+            return _context6.a(2);
           case 4:
             file = new File([gpx], filename, {
               type: 'application/gpx+xml'
@@ -256,16 +567,16 @@ window.TrailUI = {
             if (!(navigator.canShare && navigator.canShare({
               files: [file]
             }))) {
-              _context3.n = 6;
+              _context6.n = 6;
               break;
             }
-            _context3.n = 5;
+            _context6.n = 5;
             return navigator.share({
               files: [file],
               title: route.name
             });
           case 5:
-            return _context3.a(2);
+            return _context6.a(2);
           case 6:
             url = URL.createObjectURL(file);
             a = el('a', {
@@ -278,40 +589,40 @@ window.TrailUI = {
             setTimeout(function () {
               return URL.revokeObjectURL(url);
             }, 1000);
-            _this3.toast('GPX downloaded. Send the file to another user.');
-            _context3.n = 8;
+            _this8.toast('GPX downloaded. Send the file to another user.');
+            _context6.n = 8;
             break;
           case 7:
-            _context3.p = 7;
-            _t = _context3.v;
-            if (!/cancel|dismiss/i.test(String(_t.message || _t))) _this3.toast('Could not share trail: ' + (_t.message || _t), 'danger');
+            _context6.p = 7;
+            _t3 = _context6.v;
+            if (!/cancel|dismiss/i.test(String(_t3.message || _t3))) _this8.toast('Could not share trail: ' + (_t3.message || _t3), 'danger');
           case 8:
-            return _context3.a(2);
+            return _context6.a(2);
         }
-      }, _callee3, null, [[1, 7]]);
+      }, _callee6, null, [[1, 7]]);
     }))();
   },
   importRoute: function importRoute(file) {
-    var _this4 = this;
-    return _asyncToGenerator(_regenerator().m(function _callee4() {
-      var doc, segments, routes, groups, nodes, points, name, _t2, _t3;
-      return _regenerator().w(function (_context4) {
-        while (1) switch (_context4.p = _context4.n) {
+    var _this9 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee7() {
+      var doc, segments, routes, groups, nodes, points, name, _t4, _t5;
+      return _regenerator().w(function (_context7) {
+        while (1) switch (_context7.p = _context7.n) {
           case 0:
-            _context4.p = 0;
+            _context7.p = 0;
             if (!(file.size > 15 * 1024 * 1024)) {
-              _context4.n = 1;
+              _context7.n = 1;
               break;
             }
             throw new Error('GPX file is too large');
           case 1:
-            _t2 = new DOMParser();
-            _context4.n = 2;
+            _t4 = new DOMParser();
+            _context7.n = 2;
             return file.text();
           case 2:
-            doc = _t2.parseFromString.call(_t2, _context4.v, 'application/xml');
+            doc = _t4.parseFromString.call(_t4, _context7.v, 'application/xml');
             if (!(doc.querySelector('parsererror') || doc.documentElement.localName !== 'gpx')) {
-              _context4.n = 3;
+              _context7.n = 3;
               break;
             }
             throw new Error('Choose a valid GPX file');
@@ -320,7 +631,7 @@ window.TrailUI = {
             routes = Array.from(doc.getElementsByTagNameNS('*', 'rte'));
             groups = segments.length ? segments : routes;
             if (!(groups.length !== 1)) {
-              _context4.n = 4;
+              _context7.n = 4;
               break;
             }
             throw new Error('Choose a GPX with one continuous track or route');
@@ -346,36 +657,36 @@ window.TrailUI = {
               };
             });
             if (!(points.length < 2 || !points.every(TrailRoutes.validPoint))) {
-              _context4.n = 5;
+              _context7.n = 5;
               break;
             }
             throw new Error('GPX needs at least two valid points');
           case 5:
             name = prompt('Trail name', file.name.replace(/\.gpx$/i, ''));
             if (!(name === null)) {
-              _context4.n = 6;
+              _context7.n = 6;
               break;
             }
-            return _context4.a(2);
+            return _context7.a(2);
           case 6:
-            if (_this4.addLocalRoute(_this4.makeRoute(name, points))) {
-              _this4.toast('Trail imported');
-              _this4.switchTab('community');
+            if (_this9.addLocalRoute(_this9.makeRoute(name, points))) {
+              _this9.toast('Trail imported');
+              _this9.switchTab('community');
             }
-            _context4.n = 8;
+            _context7.n = 8;
             break;
           case 7:
-            _context4.p = 7;
-            _t3 = _context4.v;
-            _this4.toast('Import failed: ' + (_t3.message || _t3), 'danger');
+            _context7.p = 7;
+            _t5 = _context7.v;
+            _this9.toast('Import failed: ' + (_t5.message || _t5), 'danger');
           case 8:
-            return _context4.a(2);
+            return _context7.a(2);
         }
-      }, _callee4, null, [[0, 7]]);
+      }, _callee7, null, [[0, 7]]);
     }))();
   },
   renderRoutes: function renderRoutes() {
-    var _this5 = this;
+    var _this0 = this;
     var label = $('destination-label');
     label.textContent = this.destination ? 'Destination: ' + this.destination.lat.toFixed(4) + ', ' + this.destination.lng.toFixed(4) + ' (within 1 km)' : 'All trails, shortest first. Choose a destination to filter.';
     var all = this.routes.map(function (r) {
@@ -384,7 +695,7 @@ window.TrailUI = {
       });
     }).concat(this.communityRoutes.map(function (r) {
       return _objectSpread(_objectSpread({}, r), {}, {
-        source: 'Community'
+        source: _this0.groupCode() ? 'Group' : 'Community'
       });
     }));
     var ranked = TrailRoutes.nearby(all, this.destination);
@@ -407,7 +718,7 @@ window.TrailUI = {
         text: r.name
       }), el('p', {
         class: 'muted',
-        text: (i === 0 && _this5.destination ? 'Shortest matching trail · ' : '') + (meters / 1000).toFixed(2) + ' km · ' + r.source
+        text: (i === 0 && _this0.destination ? 'Shortest matching trail · ' : '') + (meters / 1000).toFixed(2) + ' km · ' + (r.author ? 'by ' + r.author : r.source)
       })]);
       var actions = el('div', {
         class: 'route-actions'
@@ -420,53 +731,121 @@ window.TrailUI = {
         });
       };
       actions.append(button('Live follow', function () {
-        return _this5.startFollowing(r);
+        return _this0.startFollowing(r);
       }), button('Share GPX', function () {
-        return _this5.shareRoute(r);
+        return _this0.shareRoute(r);
       }));
-      if (r.source === 'Community') actions.append(button('Save', function () {
-        if (_this5.addLocalRoute(_this5.makeRoute(r.name, r.points))) _this5.toast('Trail saved');
+      if (r.source !== 'Saved') actions.append(button('Save', function () {
+        if (_this0.addLocalRoute(_this0.makeRoute(r.name, r.points))) _this0.toast('Trail saved');
       }));else actions.append(button('Delete', function () {
         if (!confirm('Delete this saved trail?')) return;
-        var old = _this5.routes;
-        _this5.routes = _this5.routes.filter(function (x) {
+        var old = _this0.routes;
+        _this0.routes = _this0.routes.filter(function (x) {
           return x.id !== r.id;
         });
-        if (!_this5.persistRoutes()) _this5.routes = old;
-        _this5.renderRoutes();
+        if (!_this0.persistRoutes()) _this0.routes = old;
+        _this0.renderRoutes();
       }));
       card.append(actions);
       list.append(card);
     });
   },
+  groupCode: function groupCode() {
+    var code = TrailGroups.normalize(localStorage.getItem('jkl_group'));
+    return TrailGroups.valid(code) ? code : '';
+  },
+  renderGroupStatus: function renderGroupStatus() {
+    var code = this.groupCode();
+    $('group-status').textContent = code ? 'In group ' + code + '. Publish puts your trail here for your friends.' : 'Not in a group. Create one and share the code, or join with a friend\'s code.';
+  },
+  shareGroupCode: function shareGroupCode() {
+    var _this1 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee8() {
+      var code, text, share, _t6;
+      return _regenerator().w(function (_context8) {
+        while (1) switch (_context8.p = _context8.n) {
+          case 0:
+            code = _this1.groupCode();
+            if (code) {
+              _context8.n = 1;
+              break;
+            }
+            return _context8.a(2, _this1.toast('Create or join a group first', 'muted'));
+          case 1:
+            text = 'Join my JKL Trekker group: open Settings → Friends group, enter ' + code + ' and tap Join group.';
+            share = nativePlugin('Share');
+            _context8.p = 2;
+            if (!share) {
+              _context8.n = 4;
+              break;
+            }
+            _context8.n = 3;
+            return share.share({
+              title: 'JKL Trekker group',
+              text: text,
+              dialogTitle: 'Share group code'
+            });
+          case 3:
+            _context8.n = 8;
+            break;
+          case 4:
+            if (!navigator.share) {
+              _context8.n = 6;
+              break;
+            }
+            _context8.n = 5;
+            return navigator.share({
+              title: 'JKL Trekker group',
+              text: text
+            });
+          case 5:
+            _context8.n = 8;
+            break;
+          case 6:
+            _context8.n = 7;
+            return navigator.clipboard.writeText(code);
+          case 7:
+            _this1.toast('Group code copied');
+          case 8:
+            _context8.n = 10;
+            break;
+          case 9:
+            _context8.p = 9;
+            _t6 = _context8.v;
+          case 10:
+            return _context8.a(2);
+        }
+      }, _callee8, null, [[2, 9]]);
+    }))();
+  },
   trailApiUrl: function trailApiUrl() {
     if (NATIVE) {
       var base = localStorage.getItem('jkl_server_url');
-      if (!base) throw new Error('Set the trail server address in Settings first');
+      if (!base) throw new Error('Join a friends group in Settings first');
       return base + '/api/trails';
     }
     return new URL('api/trails', location.href).href;
   },
   trailRequest: function trailRequest(method, data) {
-    var _this6 = this;
-    return _asyncToGenerator(_regenerator().m(function _callee5() {
+    var _this10 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee9() {
       var url, http, _response, response;
-      return _regenerator().w(function (_context5) {
-        while (1) switch (_context5.n) {
+      return _regenerator().w(function (_context9) {
+        while (1) switch (_context9.n) {
           case 0:
-            url = _this6.trailApiUrl();
+            url = _this10.trailApiUrl();
             if (!NATIVE) {
-              _context5.n = 4;
+              _context9.n = 4;
               break;
             }
             http = nativePlugin('CapacitorHttp');
             if (http) {
-              _context5.n = 1;
+              _context9.n = 1;
               break;
             }
             throw new Error('Native network support is unavailable');
           case 1:
-            _context5.n = 2;
+            _context9.n = 2;
             return http.request({
               url: url,
               method: method,
@@ -477,16 +856,16 @@ window.TrailUI = {
               responseType: 'json'
             });
           case 2:
-            _response = _context5.v;
+            _response = _context9.v;
             if (!(_response.status < 200 || _response.status >= 300)) {
-              _context5.n = 3;
+              _context9.n = 3;
               break;
             }
             throw new Error('Server returned ' + _response.status);
           case 3:
-            return _context5.a(2, _response.data);
+            return _context9.a(2, _response.data);
           case 4:
-            _context5.n = 5;
+            _context9.n = 5;
             return fetch(url, {
               method: method,
               headers: {
@@ -495,138 +874,186 @@ window.TrailUI = {
               body: data === undefined ? undefined : JSON.stringify(data)
             });
           case 5:
-            response = _context5.v;
+            response = _context9.v;
             if (response.ok) {
-              _context5.n = 6;
+              _context9.n = 6;
               break;
             }
             throw new Error('Server returned ' + response.status);
           case 6:
-            return _context5.a(2, response.json());
+            return _context9.a(2, response.json());
         }
-      }, _callee5);
+      }, _callee9);
     }))();
   },
   publishCurrentRoute: function publishCurrentRoute() {
-    var _this7 = this;
-    return _asyncToGenerator(_regenerator().m(function _callee6() {
-      var name, route, _t4;
-      return _regenerator().w(function (_context6) {
-        while (1) switch (_context6.p = _context6.n) {
+    var _this11 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee0() {
+      var group, name, route, _t7;
+      return _regenerator().w(function (_context0) {
+        while (1) switch (_context0.p = _context0.n) {
           case 0:
-            if (!(_this7.track.recording || _this7.track.points.length < 2)) {
-              _context6.n = 1;
+            if (!(_this11.track.recording || _this11.track.points.length < 2)) {
+              _context0.n = 1;
               break;
             }
-            return _context6.a(2, _this7.toast('Stop recording and create a trail first', 'muted'));
+            return _context0.a(2, _this11.toast('Stop recording and create a trail first', 'muted'));
           case 1:
-            name = prompt('Public trail name', 'My trail');
-            if (!(name === null)) {
-              _context6.n = 2;
+            group = _this11.groupCode();
+            if (!(!group && !localStorage.getItem('jkl_server_url') && NATIVE)) {
+              _context0.n = 2;
               break;
             }
-            return _context6.a(2);
+            _this11.toast('Join or create a friends group in Settings first', 'muted');
+            return _context0.a(2, _this11.switchTab('profile'));
           case 2:
-            if (confirm('Publish this trail, GPS coordinates and timestamps to the community?')) {
-              _context6.n = 3;
+            name = prompt('Trail name for your friends', 'My trail');
+            if (!(name === null)) {
+              _context0.n = 3;
               break;
             }
-            return _context6.a(2);
+            return _context0.a(2);
           case 3:
-            route = _this7.makeRoute(name, TrailRoutes.sample(_this7.track.points));
-            _context6.p = 4;
-            _context6.n = 5;
-            return _this7.trailRequest('POST', {
+            if (confirm('Publish this trail with its GPS coordinates to ' + (group ? 'group ' + group : 'the trail server') + '?')) {
+              _context0.n = 4;
+              break;
+            }
+            return _context0.a(2);
+          case 4:
+            route = _this11.makeRoute(name, TrailRoutes.sample(_this11.track.points));
+            _context0.p = 5;
+            if (!group) {
+              _context0.n = 7;
+              break;
+            }
+            _context0.n = 6;
+            return TrailGroups.publish(group, route, localStorage.getItem('jkl_author'));
+          case 6:
+            _context0.n = 8;
+            break;
+          case 7:
+            _context0.n = 8;
+            return _this11.trailRequest('POST', {
               name: route.name,
               points: route.points
             });
-          case 5:
-            _this7.toast('Trail published');
-            _this7.switchTab('community');
-            _context6.n = 7;
+          case 8:
+            _this11.toast('Trail published');
+            _this11.switchTab('community');
+            _this11.loadCommunityRoutes();
+            _context0.n = 10;
             break;
-          case 6:
-            _context6.p = 6;
-            _t4 = _context6.v;
-            _this7.toast('Publish failed: ' + (_t4.message || _t4), 'danger');
-          case 7:
-            return _context6.a(2);
+          case 9:
+            _context0.p = 9;
+            _t7 = _context0.v;
+            _this11.toast('Publish failed: ' + (_t7.message || _t7), 'danger');
+          case 10:
+            return _context0.a(2);
         }
-      }, _callee6, null, [[4, 6]]);
+      }, _callee0, null, [[5, 9]]);
     }))();
   },
   loadCommunityRoutes: function loadCommunityRoutes() {
     var _arguments = arguments,
-      _this8 = this;
-    return _asyncToGenerator(_regenerator().m(function _callee7() {
-      var notify, rows, _t5;
-      return _regenerator().w(function (_context7) {
-        while (1) switch (_context7.p = _context7.n) {
+      _this12 = this;
+    return _asyncToGenerator(_regenerator().m(function _callee1() {
+      var notify, group, rows, _t8;
+      return _regenerator().w(function (_context1) {
+        while (1) switch (_context1.p = _context1.n) {
           case 0:
             notify = _arguments.length > 0 && _arguments[0] !== undefined ? _arguments[0] : false;
-            _context7.p = 1;
-            _context7.n = 2;
-            return _this8.trailRequest('GET');
+            _context1.p = 1;
+            group = _this12.groupCode();
+            if (!group) {
+              _context1.n = 3;
+              break;
+            }
+            _context1.n = 2;
+            return TrailGroups.list(group);
           case 2:
-            rows = _context7.v;
+            rows = _context1.v;
+            _context1.n = 6;
+            break;
+          case 3:
+            if (!(!NATIVE || localStorage.getItem('jkl_server_url'))) {
+              _context1.n = 5;
+              break;
+            }
+            _context1.n = 4;
+            return _this12.trailRequest('GET');
+          case 4:
+            rows = _context1.v;
+            _context1.n = 6;
+            break;
+          case 5:
+            return _context1.a(2);
+          case 6:
             if (Array.isArray(rows)) {
-              _context7.n = 3;
+              _context1.n = 7;
               break;
             }
             throw new Error('Unexpected server response');
-          case 3:
-            _this8.communityRoutes = rows.filter(function (r) {
+          case 7:
+            _this12.communityRoutes = rows.filter(function (r) {
               return typeof r.name === 'string' && Array.isArray(r.points) && r.points.length > 1 && r.points.every(TrailRoutes.validPoint);
             });
-            _this8.renderRoutes();
-            if (notify) _this8.toast('Community trails refreshed');
-            _context7.n = 5;
+            _this12.renderRoutes();
+            if (notify) _this12.toast(group ? _this12.communityRoutes.length + (_this12.communityRoutes.length === 1 ? ' trail' : ' trails') + ' in your group' : 'Community trails refreshed');
+            _context1.n = 9;
             break;
-          case 4:
-            _context7.p = 4;
-            _t5 = _context7.v;
-            if (notify) _this8.toast('Community trails are unavailable on this server', 'muted');
-          case 5:
-            return _context7.a(2);
+          case 8:
+            _context1.p = 8;
+            _t8 = _context1.v;
+            if (notify) _this12.toast('Could not load group trails: ' + (_t8.message || _t8), 'muted');
+          case 9:
+            return _context1.a(2);
         }
-      }, _callee7, null, [[1, 4]]);
+      }, _callee1, null, [[1, 8]]);
     }))();
   },
   startFollowing: function startFollowing(route) {
-    var _this9 = this;
+    var _this13 = this;
     if (this.track.recording) return this.toast('Stop recording before following a trail', 'muted');
     if (!BgGeo && !navigator.geolocation) return this.toast('GPS is unavailable', 'danger');
     this.stopFollowing();
     this.followRoute = route;
+    this.guide = TrailGuide.create(route.points);
+    TrailVoice.say('start');
     this.routeLine.setLatLngs(route.points.map(function (p) {
       return [p.lat, p.lng];
     }));
     this.switchTab('trail');
     $('follow-panel').hidden = false;
     $('follow-status').textContent = 'Waiting for GPS…';
+    $('follow-next').textContent = '';
     requestAnimationFrame(function () {
-      _this9.mapTrail.invalidateSize();
-      if (_this9.followRoute === route) _this9.mapTrail.fitBounds(_this9.routeLine.getBounds(), {
+      var hud = document.querySelector('#trail-tab .trail-hud');
+      if (hud) $('follow-panel').style.top = hud.offsetTop + hud.offsetHeight + 8 + 'px';
+      _this13.mapTrail.invalidateSize();
+      if (_this13.followRoute === route) _this13.mapTrail.fitBounds(_this13.routeLine.getBounds(), {
         padding: [35, 70]
       });
     });
     var update = function update(pos) {
-      if (!_this9.followRoute) return;
+      if (!_this13.followRoute) return;
       var fix = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude
       };
       if (!TrailRoutes.validPoint(fix)) return;
-      _this9.followMarker.setLatLng([fix.lat, fix.lng]).addTo(_this9.mapTrail);
-      _this9.mapTrail.panTo([fix.lat, fix.lng]);
+      _this13.followMarker.setLatLng([fix.lat, fix.lng]).addTo(_this13.mapTrail);
+      _this13.mapTrail.panTo([fix.lat, fix.lng]);
       var p = TrailRoutes.progress(route.points, fix);
       if (!p) return;
       var heading = Math.round(TrailRoutes.bearing(fix, p.next)) % 360;
-      $('follow-status').textContent = (p.offRoute > 50 ? 'Off route · ' + Math.round(p.offRoute) + ' m away · ' : 'On route · ') + (p.remaining / 1000).toFixed(2) + ' km remaining · next ' + heading + '°';
+      var cue = TrailGuide.update(_this13.guide, p, Date.now());
+      $('follow-next').textContent = cue.text;
+      $('follow-next').classList.toggle('warn', cue.warn);
+      $('follow-status').textContent = (p.offRoute > 50 ? 'Off route · ' + Math.round(p.offRoute) + ' m away · ' : 'On route · ') + (p.remaining / 1000).toFixed(2) + ' km remaining · heading ' + heading + '°';
     };
     var onError = function onError(err) {
       $('follow-status').textContent = err.code === 1 ? 'Location permission denied' : 'Waiting for a GPS fix…';
-      if (err.code === 1) _this9.stopFollowing(false);
+      if (err.code === 1) _this13.stopFollowing(false);
     };
     if (BgGeo) {
       var session = ++this.followSession;
@@ -638,7 +1065,7 @@ window.TrailUI = {
         stale: false,
         distanceFilter: 5
       }, function (loc, err) {
-        if (session !== _this9.followSession) return;
+        if (session !== _this13.followSession) return;
         if (err) return onError({
           code: err.code === 'NOT_AUTHORIZED' ? 1 : 2
         });
@@ -649,13 +1076,13 @@ window.TrailUI = {
           }
         });
       }).then(function (id) {
-        if (session !== _this9.followSession) BgGeo.removeWatcher({
+        if (session !== _this13.followSession) BgGeo.removeWatcher({
           id: id
-        });else _this9.followWatch = id;
+        });else _this13.followWatch = id;
       }).catch(function () {
-        if (session === _this9.followSession) {
-          _this9.stopFollowing();
-          _this9.toast('Could not start GPS guidance', 'danger');
+        if (session === _this13.followSession) {
+          _this13.stopFollowing();
+          _this13.toast('Could not start GPS guidance', 'danger');
         }
       });
     } else {
@@ -678,6 +1105,8 @@ window.TrailUI = {
     this.followWatch = null;
     this.followNative = false;
     this.followRoute = null;
+    this.guide = null;
+    TrailVoice.stop();
     if (this.routeLine) this.routeLine.setLatLngs([]);
     if (this.followMarker) this.followMarker.remove();
     if (hide) $('follow-panel').hidden = true;
@@ -695,7 +1124,25 @@ var $ = function $(id) {
 var TRACK_KEY = 'jkl_track_v2';
 var NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 var nativePlugin = function nativePlugin(name) {
-  return NATIVE && Capacitor.isPluginAvailable(name) ? Capacitor.registerPlugin(name) : null;
+  if (!NATIVE || !Capacitor.isPluginAvailable(name)) return null;
+  if (typeof Capacitor.registerPlugin === 'function') return Capacitor.registerPlugin(name);
+  var target = Capacitor.Plugins && Capacitor.Plugins[name];
+  if (!target) return null;
+  var wrapper = {};
+  Object.keys(target).forEach(function (key) {
+    var fn = target[key];
+    wrapper[key] = typeof fn !== 'function' ? fn : function () {
+      try {
+        for (var _len = arguments.length, args = new Array(_len), _key = 0; _key < _len; _key++) {
+          args[_key] = arguments[_key];
+        }
+        return Promise.resolve(fn.apply(target, args));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    };
+  });
+  return wrapper;
 };
 var BgGeo = nativePlugin('BackgroundGeolocation');
 function el(tag) {
@@ -775,37 +1222,37 @@ var JKTrekApp = function () {
   return _createClass(JKTrekApp, [{
     key: "init",
     value: function () {
-      var _init = _asyncToGenerator(_regenerator().m(function _callee8() {
-        var _t6;
-        return _regenerator().w(function (_context8) {
-          while (1) switch (_context8.p = _context8.n) {
+      var _init = _asyncToGenerator(_regenerator().m(function _callee10() {
+        var _t9;
+        return _regenerator().w(function (_context10) {
+          while (1) switch (_context10.p = _context10.n) {
             case 0:
-              _context8.p = 0;
+              _context10.p = 0;
               this.setupUI();
               this.initMaps();
               this.setupTrails();
-              _context8.n = 1;
+              _context10.n = 1;
               return this.loadData();
             case 1:
               this.restoreTrack();
               this.updateNetStatus();
               this.registerServiceWorker();
-              _context8.n = 3;
+              _context10.n = 3;
               break;
             case 2:
-              _context8.p = 2;
-              _t6 = _context8.v;
-              console.error(_t6);
-              this.toast('Something went wrong while loading: ' + _t6.message, 'danger');
+              _context10.p = 2;
+              _t9 = _context10.v;
+              console.error(_t9);
+              this.toast('Something went wrong while loading: ' + _t9.message, 'danger');
             case 3:
-              _context8.p = 3;
+              _context10.p = 3;
               $('loading').style.display = 'none';
               this.map && this.map.invalidateSize();
-              return _context8.f(3);
+              return _context10.f(3);
             case 4:
-              return _context8.a(2);
+              return _context10.a(2);
           }
-        }, _callee8, this, [[0, 2, 3, 4]]);
+        }, _callee10, this, [[0, 2, 3, 4]]);
       }));
       function init() {
         return _init.apply(this, arguments);
@@ -815,65 +1262,65 @@ var JKTrekApp = function () {
   }, {
     key: "setupUI",
     value: function setupUI() {
-      var _this0 = this;
+      var _this14 = this;
       document.querySelectorAll('.tab-btn').forEach(function (btn) {
         return btn.addEventListener('click', function () {
-          return _this0.switchTab(btn.dataset.tab);
+          return _this14.switchTab(btn.dataset.tab);
         });
       });
       $('gps-btn').onclick = function () {
-        return _this0.centerOnLocation();
+        return _this14.centerOnLocation();
       };
       $('district-select').onchange = function () {
-        return _this0.applyFilters(true);
+        return _this14.applyFilters(true);
       };
       $('elev-min-slider').oninput = function () {
-        return _this0.applyFilters(false);
+        return _this14.applyFilters(false);
       };
       $('record-btn').onclick = function () {
-        return _this0.track.recording ? _this0.stopRecording() : _this0.startRecording();
+        return _this14.track.recording ? _this14.stopRecording() : _this14.startRecording();
       };
       $('draw-btn').onclick = function () {
-        return _this0.toggleDrawing();
+        return _this14.toggleDrawing();
       };
       $('undo-btn').onclick = function () {
-        return _this0.undoPoint();
+        return _this14.undoPoint();
       };
       $('clear-btn').onclick = function () {
-        return _this0.clearTrack();
+        return _this14.clearTrack();
       };
       $('gpx-btn').onclick = function () {
-        return _this0.exportGPX();
+        return _this14.exportGPX();
       };
       window.addEventListener('online', function () {
-        _this0.updateNetStatus();
-        _this0.toast('Back online');
+        _this14.updateNetStatus();
+        _this14.toast('Back online');
       });
       window.addEventListener('offline', function () {
-        _this0.updateNetStatus();
-        _this0.toast('Offline — map, peaks and tracking still work', 'muted');
+        _this14.updateNetStatus();
+        _this14.toast('Offline — map, peaks and tracking still work', 'muted');
       });
       document.addEventListener('visibilitychange', function () {
-        if (document.visibilityState === 'visible' && (_this0.track.recording || _this0.followRoute)) _this0.requestWakeLock();
+        if (document.visibilityState === 'visible' && (_this14.track.recording || _this14.followRoute)) _this14.requestWakeLock();
       });
     }
   }, {
     key: "switchTab",
     value: function switchTab(name) {
-      var _this1 = this;
+      var _this15 = this;
       document.querySelectorAll('.tab-content, .tab-btn').forEach(function (n) {
         return n.classList.remove('active');
       });
       $("".concat(name, "-tab")).classList.add('active');
       document.querySelector("[data-tab=\"".concat(name, "\"]")).classList.add('active');
       requestAnimationFrame(function () {
-        _this1.map.invalidateSize();
-        _this1.mapTrail.invalidateSize();
-        if (name === 'trail' && !_this1.trailViewSet) {
-          _this1.trailViewSet = true;
-          if (_this1.track.points.length > 1) _this1.mapTrail.fitBounds(_this1.trackLine.getBounds(), {
+        _this15.map.invalidateSize();
+        _this15.mapTrail.invalidateSize();
+        if (name === 'trail' && !_this15.trailViewSet) {
+          _this15.trailViewSet = true;
+          if (_this15.track.points.length > 1) _this15.mapTrail.fitBounds(_this15.trackLine.getBounds(), {
             padding: [40, 40]
-          });else if (_this1.regionBounds) _this1.mapTrail.fitBounds(_this1.regionBounds);
+          });else if (_this15.regionBounds) _this15.mapTrail.fitBounds(_this15.regionBounds);
         }
       });
       if (name === 'community') {
@@ -924,7 +1371,7 @@ var JKTrekApp = function () {
     value: function initMaps() {
       var _L$map,
         _L$map2,
-        _this10 = this;
+        _this16 = this;
       var view = [CFG.mapCenter, CFG.mapZoom];
       var base = this.baseLayers();
       this.map = (_L$map = L.map('map', {
@@ -970,7 +1417,7 @@ var JKTrekApp = function () {
         fillOpacity: 1
       });
       this.mapTrail.on('click', function (e) {
-        if (_this10.track.drawing) _this10.addPoint({
+        if (_this16.track.drawing) _this16.addPoint({
           lat: e.latlng.lat,
           lng: e.latlng.lng,
           ele: null,
@@ -981,7 +1428,7 @@ var JKTrekApp = function () {
   }, {
     key: "watchTopo",
     value: function watchTopo(map, layers) {
-      var _this11 = this;
+      var _this17 = this;
       var loaded = false,
         errors = 0;
       var topo = layers['Topo'];
@@ -989,7 +1436,7 @@ var JKTrekApp = function () {
         if (loaded || !map.hasLayer(topo)) return;
         map.removeLayer(topo);
         layers['Streets'].addTo(map);
-        _this11.toast('Terrain tiles are slow. Trying street maps.', 'muted');
+        _this17.toast('Terrain tiles are slow. Trying street maps.', 'muted');
       };
       topo.on('tileload', function () {
         loaded = true;
@@ -1002,10 +1449,10 @@ var JKTrekApp = function () {
   }, {
     key: "loadData",
     value: function () {
-      var _loadData = _asyncToGenerator(_regenerator().m(function _callee9() {
+      var _loadData = _asyncToGenerator(_regenerator().m(function _callee11() {
         var getData, _yield$Promise$allSet, _yield$Promise$allSet2, peaksRes, bRes, names;
-        return _regenerator().w(function (_context9) {
-          while (1) switch (_context9.n) {
+        return _regenerator().w(function (_context11) {
+          while (1) switch (_context11.n) {
             case 0:
               getData = function getData(url) {
                 return Promise.race([fetch(url).then(function (r) {
@@ -1017,10 +1464,10 @@ var JKTrekApp = function () {
                   }, 8000);
                 })]);
               };
-              _context9.n = 1;
+              _context11.n = 1;
               return Promise.allSettled([getData('data/peaks.json'), getData('data/boundaries.json')]);
             case 1:
-              _yield$Promise$allSet = _context9.v;
+              _yield$Promise$allSet = _context11.v;
               _yield$Promise$allSet2 = _slicedToArray(_yield$Promise$allSet, 2);
               peaksRes = _yield$Promise$allSet2[0];
               bRes = _yield$Promise$allSet2[1];
@@ -1060,9 +1507,9 @@ var JKTrekApp = function () {
               }
               this.applyFilters(false);
             case 2:
-              return _context9.a(2);
+              return _context11.a(2);
           }
-        }, _callee9, this);
+        }, _callee11, this);
       }));
       function loadData() {
         return _loadData.apply(this, arguments);
@@ -1072,7 +1519,7 @@ var JKTrekApp = function () {
   }, {
     key: "applyFilters",
     value: function applyFilters(zoomToDistrict) {
-      var _this12 = this;
+      var _this18 = this;
       var district = $('district-select').value;
       var minElev = Number($('elev-min-slider').value);
       $('elev-val').textContent = "".concat(fmtInt(minElev), " m+");
@@ -1093,7 +1540,7 @@ var JKTrekApp = function () {
             opacity: 0.25,
             fillOpacity: 0
           });
-          if (sel && zoomToDistrict) _this12.map.fitBounds(layer.getBounds(), {
+          if (sel && zoomToDistrict) _this18.map.fitBounds(layer.getBounds(), {
             padding: [20, 20]
           });
         });
@@ -1109,7 +1556,7 @@ var JKTrekApp = function () {
   }, {
     key: "popupFor",
     value: function popupFor(p) {
-      var _this13 = this;
+      var _this19 = this;
       var nav = "https://www.google.com/maps/dir/?api=1&destination=".concat(p.latitude, ",").concat(p.longitude);
       var box = el('div', {}, [el('div', {
         class: 'popup-title',
@@ -1139,8 +1586,8 @@ var JKTrekApp = function () {
         class: 'secondary',
         text: 'Find trails',
         onclick: function onclick() {
-          _this13.map.closePopup();
-          _this13.setDestination(p.latitude, p.longitude);
+          _this19.map.closePopup();
+          _this19.setDestination(p.latitude, p.longitude);
         }
       })])]));
       return box;
@@ -1148,7 +1595,7 @@ var JKTrekApp = function () {
   }, {
     key: "renderPeaks",
     value: function renderPeaks(peaks) {
-      var _this14 = this;
+      var _this20 = this;
       this.peakLayer.clearLayers();
       this.markersById.clear();
       var _iterator2 = _createForOfIteratorHelper(peaks),
@@ -1163,14 +1610,14 @@ var JKTrekApp = function () {
             fillColor: '#10b981',
             fillOpacity: 0.95
           }).bindPopup(function () {
-            return _this14.popupFor(p);
+            return _this20.popupFor(p);
           }).bindTooltip("".concat(fmtInt(p.elevation), " m"), {
             permanent: false,
             direction: 'right',
             className: 'peak-label'
           });
-          m.addTo(_this14.peakLayer);
-          _this14.markersById.set(p.id, m);
+          m.addTo(_this20.peakLayer);
+          _this20.markersById.set(p.id, m);
         };
         for (_iterator2.s(); !(_step2 = _iterator2.n()).done;) {
           _loop();
@@ -1186,7 +1633,7 @@ var JKTrekApp = function () {
         return el('button', {
           class: 'peak-card',
           onclick: function onclick() {
-            return _this14.showPeak(p);
+            return _this20.showPeak(p);
           }
         }, [el('div', {
           class: 'peak-name',
@@ -1209,54 +1656,71 @@ var JKTrekApp = function () {
   }, {
     key: "showPeak",
     value: function showPeak(p) {
-      var _this15 = this;
+      var _this21 = this;
       this.switchTab('map');
       setTimeout(function () {
-        _this15.map.flyTo([p.latitude, p.longitude], 12, {
-          duration: 0.8
+        var map = _this21.map,
+          ll = [p.latitude, p.longitude];
+        map.invalidateSize();
+        map.setView(ll, 13, {
+          animate: false
         });
-        _this15.map.once('moveend', function () {
-          var m = _this15.markersById.get(p.id);
-          m && m.openPopup();
+        if (_this21.selectedPeakMarker) map.removeLayer(_this21.selectedPeakMarker);
+        _this21.selectedPeakMarker = L.marker(ll, {
+          icon: L.divIcon({
+            className: 'sel-peak',
+            html: '<div class="sel-peak-pin"></div>',
+            iconSize: [28, 28],
+            iconAnchor: [14, 14]
+          }),
+          zIndexOffset: 1000
+        }).addTo(map);
+        _this21.selectedPeakMarker.bindTooltip(fmtInt(p.elevation) + ' m', {
+          permanent: true,
+          direction: 'bottom',
+          offset: [0, 14],
+          className: 'sel-peak-label'
         });
-      }, 50);
+        var m = _this21.markersById.get(p.id);
+        if (m) m.openPopup();else L.popup().setLatLng(ll).setContent(_this21.popupFor(p)).openOn(map);
+      }, 120);
     }
   }, {
     key: "centerOnLocation",
     value: function centerOnLocation() {
-      var _this16 = this;
+      var _this22 = this;
       this.toast('Finding your location…');
       getPosition().then(function (pos) {
         var ll = [pos.coords.latitude, pos.coords.longitude];
-        if (!_this16.meMarker) {
-          _this16.meCircle = L.circle(ll, {
+        if (!_this22.meMarker) {
+          _this22.meCircle = L.circle(ll, {
             radius: pos.coords.accuracy,
             color: '#3b82f6',
             weight: 1,
             fillOpacity: 0.15
-          }).addTo(_this16.map);
-          _this16.meMarker = L.circleMarker(ll, {
+          }).addTo(_this22.map);
+          _this22.meMarker = L.circleMarker(ll, {
             radius: 7,
             color: '#fff',
             weight: 2,
             fillColor: '#3b82f6',
             fillOpacity: 1
-          }).addTo(_this16.map);
+          }).addTo(_this22.map);
         } else {
-          _this16.meMarker.setLatLng(ll);
-          _this16.meCircle.setLatLng(ll).setRadius(pos.coords.accuracy);
+          _this22.meMarker.setLatLng(ll);
+          _this22.meCircle.setLatLng(ll).setRadius(pos.coords.accuracy);
         }
-        _this16.map.flyTo(ll, 13);
+        _this22.map.flyTo(ll, 13);
         var alt = pos.coords.altitude != null ? " \xB7 ".concat(fmtInt(pos.coords.altitude), " m") : '';
-        _this16.meMarker.bindPopup("You are here (\xB1".concat(fmtInt(pos.coords.accuracy), " m").concat(alt, ")")).openPopup();
+        _this22.meMarker.bindPopup("You are here (\xB1".concat(fmtInt(pos.coords.accuracy), " m").concat(alt, ")")).openPopup();
       }).catch(function (e) {
-        return _this16.toast(e.code === 1 ? 'Location permission denied' : 'Could not get your location', 'danger');
+        return _this22.toast(e.code === 1 ? 'Location permission denied' : 'Could not get your location', 'danger');
       });
     }
   }, {
     key: "startRecording",
     value: function startRecording() {
-      var _this17 = this;
+      var _this23 = this;
       if (!BgGeo && !navigator.geolocation) return this.toast('GPS not supported on this device', 'danger');
       this.stopFollowing();
       if (this.track.drawing) this.toggleDrawing();
@@ -1266,7 +1730,7 @@ var JKTrekApp = function () {
       $('record-btn').textContent = '■ Stop';
       $('record-btn').classList.add('recording');
       this.timer = setInterval(function () {
-        return _this17.updateStats();
+        return _this23.updateStats();
       }, 1000);
       if (BgGeo) {
         BgGeo.addWatcher({
@@ -1276,9 +1740,9 @@ var JKTrekApp = function () {
           stale: false,
           distanceFilter: 5
         }, function (loc, err) {
-          if (session !== _this17.recordSession) return;
-          if (err) return _this17.onNativeGpsError(err);
-          _this17.onGpsFix({
+          if (session !== _this23.recordSession) return;
+          if (err) return _this23.onNativeGpsError(err);
+          _this23.onGpsFix({
             coords: {
               latitude: loc.latitude,
               longitude: loc.longitude,
@@ -1288,22 +1752,22 @@ var JKTrekApp = function () {
             timestamp: loc.time || Date.now()
           });
         }).then(function (id) {
-          if (session !== _this17.recordSession) BgGeo.removeWatcher({
+          if (session !== _this23.recordSession) BgGeo.removeWatcher({
             id: id
-          }).catch(function () {});else _this17.track.watchId = id;
+          }).catch(function () {});else _this23.track.watchId = id;
         }).catch(function () {
-          if (session === _this17.recordSession) {
-            _this17.stopRecording();
-            _this17.toast('Could not start GPS recording', 'danger');
+          if (session === _this23.recordSession) {
+            _this23.stopRecording();
+            _this23.toast('Could not start GPS recording', 'danger');
           }
         });
         this.toast('Recording — keeps going with the screen off or in other apps.');
         return;
       }
       this.track.watchId = navigator.geolocation.watchPosition(function (pos) {
-        return _this17.onGpsFix(pos);
+        return _this23.onGpsFix(pos);
       }, function (err) {
-        return _this17.onGpsError(err);
+        return _this23.onGpsError(err);
       }, {
         enableHighAccuracy: true,
         maximumAge: 5000,
@@ -1363,30 +1827,30 @@ var JKTrekApp = function () {
   }, {
     key: "requestWakeLock",
     value: function () {
-      var _requestWakeLock = _asyncToGenerator(_regenerator().m(function _callee0() {
-        var _t7;
-        return _regenerator().w(function (_context0) {
-          while (1) switch (_context0.p = _context0.n) {
+      var _requestWakeLock = _asyncToGenerator(_regenerator().m(function _callee12() {
+        var _t0;
+        return _regenerator().w(function (_context12) {
+          while (1) switch (_context12.p = _context12.n) {
             case 0:
-              _context0.p = 0;
+              _context12.p = 0;
               if (!('wakeLock' in navigator)) {
-                _context0.n = 2;
+                _context12.n = 2;
                 break;
               }
-              _context0.n = 1;
+              _context12.n = 1;
               return navigator.wakeLock.request('screen');
             case 1:
-              this.wakeLock = _context0.v;
+              this.wakeLock = _context12.v;
             case 2:
-              _context0.n = 4;
+              _context12.n = 4;
               break;
             case 3:
-              _context0.p = 3;
-              _t7 = _context0.v;
+              _context12.p = 3;
+              _t0 = _context12.v;
             case 4:
-              return _context0.a(2);
+              return _context12.a(2);
           }
-        }, _callee0, this, [[0, 3]]);
+        }, _callee12, this, [[0, 3]]);
       }));
       function requestWakeLock() {
         return _requestWakeLock.apply(this, arguments);
@@ -1549,14 +2013,14 @@ var JKTrekApp = function () {
   }, {
     key: "registerServiceWorker",
     value: function registerServiceWorker() {
-      var _this18 = this;
+      var _this24 = this;
       if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
       navigator.serviceWorker.register('service-worker.js').then(function (reg) {
         reg.addEventListener('updatefound', function () {
           var nw = reg.installing;
           nw && nw.addEventListener('statechange', function () {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              _this18.toast('A new version is ready — reopen the app to update');
+              _this24.toast('A new version is ready — reopen the app to update');
             }
           });
         });

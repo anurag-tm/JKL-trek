@@ -28,6 +28,27 @@ service cloud.firestore {
       allow delete: if request.auth != null && resource.data.userId == request.auth.uid;
     }
 
+    // Friends-group trails. Anyone who knows a group code can read the group's trails and add
+    // new ones (no sign-in). Codes are random, so the group list itself is never readable.
+    // Trails cannot be changed or deleted from the app.
+    match /groups/{groupId}/trails/{trailId} {
+      allow get, list: if groupId.matches('[A-Z0-9-]{8,40}');
+
+      allow create: if groupId.matches('[A-Z0-9-]{8,40}')
+        && request.resource.data.keys().hasOnly(['name', 'points', 'createdAt', 'author'])
+        && request.resource.data.keys().hasAll(['name', 'points', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.points is string
+        && request.resource.data.points.size() <= 900000
+        && request.resource.data.createdAt is int
+        && (!('author' in request.resource.data)
+            || (request.resource.data.author is string && request.resource.data.author.size() <= 40));
+
+      allow update, delete: if false;
+    }
+
     // Everything else is closed.
     match /{document=**} {
       allow read, write: if false;

@@ -1,6 +1,6 @@
 /* JKL Trekker service worker: offline app shell, data and recently viewed map tiles.
    Bump VERSION whenever app files change so phones pick up the new version. */
-const VERSION = 'v7-webview-startup';
+const VERSION = 'v11-voice-groups';
 const SHELL_CACHE = `jkl-shell-${VERSION}`;
 const RUNTIME_CACHE = `jkl-runtime-${VERSION}`;
 const TILE_CACHE = 'jkl-tiles';          // kept across versions
@@ -24,7 +24,27 @@ const SHELL = [
   'data/peaks.json',
   'data/boundaries.json',
   'assets/icons/icon-192.png',
-  'assets/icons/icon-512.png'
+  'assets/icons/icon-512.png',
+  'audio/en/arrived.mp3',
+  'audio/en/back_on_route.mp3',
+  'audio/en/left.mp3',
+  'audio/en/off_route.mp3',
+  'audio/en/right.mp3',
+  'audio/en/sharp_left.mp3',
+  'audio/en/sharp_right.mp3',
+  'audio/en/slight_left.mp3',
+  'audio/en/slight_right.mp3',
+  'audio/en/start.mp3',
+  'audio/hi/arrived.mp3',
+  'audio/hi/back_on_route.mp3',
+  'audio/hi/left.mp3',
+  'audio/hi/off_route.mp3',
+  'audio/hi/right.mp3',
+  'audio/hi/sharp_left.mp3',
+  'audio/hi/sharp_right.mp3',
+  'audio/hi/slight_left.mp3',
+  'audio/hi/slight_right.mp3',
+  'audio/hi/start.mp3'
 ];
 
 const TILE_HOSTS = ['server.arcgisonline.com', 'tile.opentopomap.org', 'tile.openstreetmap.org'];

@@ -13,19 +13,53 @@
     <script>
     (function () {
       var failure = '';
+      var details = [];
       function show(message) {
         var screen = document.getElementById('loading');
         if (!screen || screen.style.display === 'none') return;
         var text = screen.getElementsByTagName('p')[0];
         if (text) text.textContent = message;
+        var pre = document.getElementById('boot-details');
+        if (pre && details.length) { pre.textContent = details.join('\n'); pre.style.display = 'block'; }
         var button = document.getElementById('boot-retry');
         if (button) button.style.display = 'block';
+        var reset = document.getElementById('boot-reset');
+        if (reset) reset.style.display = 'block';
       }
+      function short(f) { return String(f || '').replace(/^.*\//, ''); }
       window.addEventListener('error', function (event) {
-        if (event.target && event.target.tagName === 'SCRIPT') failure = 'A required app file could not load.';
-        else if (event.message) failure = 'The app could not start on this WebView.';
+        var t = event.target;
+        if (t && t !== window && t.tagName) {
+          if (t.tagName === 'SCRIPT') {
+            failure = 'A required app file could not load.';
+            details.push('Missing: ' + short(t.src));
+          }
+        } else if (event.message) {
+          failure = 'The app could not start on this WebView.';
+          details.push(event.message + '  @ ' + short(event.filename) + ':' + event.lineno + ':' + event.colno);
+          if (event.error && event.error.stack) details.push(String(event.error.stack).split('\n').slice(0, 4).join('\n'));
+        }
         if (failure) show(failure);
       }, true);
+      window.addEventListener('unhandledrejection', function (event) {
+        var r = event.reason;
+        details.push('Promise: ' + (r && (r.stack || r.message) || r));
+      });
+      window.__bootResetAndRetry = function () {
+        var done = function () { location.reload(); };
+        try {
+          var jobs = [];
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
+              return Promise.all(rs.map(function (r) { return r.unregister(); }));
+            }));
+          }
+          if (window.caches && caches.keys) {
+            jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+          }
+          Promise.all(jobs).then(done, done);
+        } catch (e) { done(); }
+      };
       setTimeout(function () { show(failure || 'Startup is taking longer than expected. Please retry.'); }, 15000);
     })();
     </script>
@@ -127,6 +161,9 @@
             padding: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
             display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
         .follow-panel[hidden] { display: none; }
+        #follow-next { display: block; font-size: 15px; color: var(--accent); }
+        #follow-next.warn { color: var(--warn); }
+        #follow-next:empty { display: none; }
 
         .profile-avatar { width: 88px; height: 88px; border-radius: 44px; background: var(--accent); margin: 0 auto 14px; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 40px; border: 4px solid var(--border); }
         .profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
@@ -157,13 +194,20 @@
         .popup-actions .secondary { background: var(--card-hover); color: var(--text) !important; }
         .peak-label { background: transparent; border: none; box-shadow: none; color: #fff; font-weight: 700; font-size: 11px; text-shadow: 0 0 3px #000, 0 0 3px #000; }
         .peak-label::before { display: none; }
+        .sel-peak { background: transparent; border: none; }
+        .sel-peak-pin { width: 28px; height: 28px; border-radius: 50%; background: rgba(245,158,11,.35); border: 3px solid #f59e0b; box-shadow: 0 0 0 4px rgba(2,6,23,.6); animation: selPulse 1.6s ease-out infinite; }
+        @keyframes selPulse { 0% { transform: scale(.8); } 70% { transform: scale(1.15); } 100% { transform: scale(.8); } }
+        .sel-peak-label { background: #f59e0b; color: #020617; border: none; font-weight: 800; font-size: 12px; border-radius: 8px; padding: 2px 7px; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+        .sel-peak-label::before { display: none; }
     </style>
 </head>
 <body>
     <div id="loading" class="loading-overlay">
         <div class="spinner"></div>
         <p>Loading map…</p>
+        <pre id="boot-details" style="display:none; max-width:92vw; max-height:40vh; overflow:auto; white-space:pre-wrap; font-size:11px; color:#fca5a5; background:#0f172a; border:1px solid #334155; border-radius:10px; padding:10px; margin:0 12px;"></pre>
         <button id="boot-retry" class="hud-btn" style="display:none" onclick="location.reload()">Retry</button>
+        <button id="boot-reset" class="hud-btn" style="display:none" onclick="window.__bootResetAndRetry()">Clear cache &amp; retry</button>
     </div>
 
     <div class="app-container">
@@ -226,7 +270,7 @@
                     <div><b id="st-time">0:00</b><span>time</span></div>
                 </div>
                 <div id="follow-panel" class="follow-panel" hidden>
-                    <span id="follow-status" aria-live="polite"></span>
+                    <span><b id="follow-next"></b><span id="follow-status" aria-live="polite"></span></span>
                     <button class="hud-btn" id="stop-follow-btn">Stop follow</button>
                 </div>
             </section>
@@ -252,8 +296,33 @@
             <section class="tab-content" id="profile-tab">
                 <div class="scroll-container">
                     <div class="card-section">
-                        <h3>Trail server</h3>
-                        <p class="muted">Android users can enter the address of the shared trail server. The web app uses its own server.</p>
+                        <h3>Friends group</h3>
+                        <p class="muted">Everyone with the same group code sees each other's published trails. Share the code only with your friends.</p>
+                        <label class="muted" for="author-name">Your name</label>
+                        <input id="author-name" class="custom-input" maxlength="40" placeholder="Shown on trails you publish">
+                        <label class="muted" for="group-code">Group code</label>
+                        <input id="group-code" class="custom-input" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="e.g. JKL-7K3QX9PM">
+                        <div class="route-actions">
+                            <button id="join-group-btn" class="hud-btn accent">Join group</button>
+                            <button id="new-group-btn" class="hud-btn">Create new group</button>
+                            <button id="share-group-btn" class="hud-btn">Share code</button>
+                            <button id="leave-group-btn" class="hud-btn danger">Leave</button>
+                        </div>
+                        <p id="group-status" class="muted" style="margin-top:10px;"></p>
+                    </div>
+                    <div class="card-section">
+                        <h3>Voice guidance</h3>
+                        <p class="muted">While following a trail, the app announces bends about 60 m before you reach them and warns you if you leave the trail. Works offline. Keep the phone volume up.</p>
+                        <select id="voice-lang" class="custom-input">
+                            <option value="hi">Hindi</option>
+                            <option value="en">English</option>
+                            <option value="off">Off</option>
+                        </select>
+                        <button id="voice-test-btn" class="hud-btn">Test voice</button>
+                    </div>
+                    <div class="card-section">
+                        <h3>Own trail server (optional)</h3>
+                        <p class="muted">Only if you run the JKL Trekker Node server. Leave empty to use the friends group.</p>
                         <input id="server-url" class="custom-input" type="url" placeholder="https://your-trail-server">
                         <button id="save-server-btn" class="hud-btn">Save server</button>
                     </div>

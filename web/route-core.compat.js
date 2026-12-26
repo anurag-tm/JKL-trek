@@ -88,6 +88,89 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return a.meters - b.meters;
     });
   }
+  function resample(points, step) {
+    var out = [];
+    if (!points.length) return out;
+    out.push({
+      lat: points[0].lat,
+      lng: points[0].lng,
+      d: 0
+    });
+    var walked = 0,
+      next = step;
+    for (var i = 1; i < points.length; i++) {
+      var a = points[i - 1],
+        b = points[i],
+        seg = distance(a, b);
+      while (seg > 0 && next <= walked + seg) {
+        var t = (next - walked) / seg;
+        out.push({
+          lat: a.lat + (b.lat - a.lat) * t,
+          lng: a.lng + (b.lng - a.lng) * t,
+          d: next
+        });
+        next += step;
+      }
+      walked += seg;
+    }
+    var last = points[points.length - 1];
+    if (walked - out[out.length - 1].d > step / 3) out.push({
+      lat: last.lat,
+      lng: last.lng,
+      d: walked
+    });
+    return out;
+  }
+  function turns(points, opts) {
+    var o = Object.assign({
+      step: 10,
+      look: 30,
+      minAngle: 35,
+      merge: 50
+    }, opts || {});
+    var s = resample(points, o.step);
+    var k = Math.max(1, Math.round(o.look / o.step));
+    if (s.length < 2 * k + 1) return [];
+    var cands = [];
+    for (var i = k; i < s.length - k; i++) {
+      var before = bearing(s[i - k], s[i]),
+        after = bearing(s[i], s[i + k]);
+      var angle = (after - before + 540) % 360 - 180;
+      if (Math.abs(angle) >= o.minAngle) cands.push({
+        i: i,
+        angle: angle
+      });
+    }
+    var out = [];
+    var group = [];
+    var flush = function flush() {
+      if (!group.length) return;
+      var best = group.reduce(function (m, c) {
+        return Math.abs(c.angle) > Math.abs(m.angle) ? c : m;
+      });
+      var a = Math.abs(best.angle),
+        p = s[best.i];
+      out.push({
+        at: p.d,
+        lat: p.lat,
+        lng: p.lng,
+        angle: Math.round(best.angle),
+        dir: best.angle > 0 ? 'right' : 'left',
+        kind: a < 60 ? 'slight' : a < 135 ? 'turn' : 'sharp'
+      });
+      group = [];
+    };
+    for (var _i = 0, _cands = cands; _i < _cands.length; _i++) {
+      var c = _cands[_i];
+      if (group.length && s[c.i].d - s[group[group.length - 1].i].d > o.merge) flush();
+      if (group.length && Math.sign(c.angle) !== Math.sign(group[0].angle)) flush();
+      group.push(c);
+    }
+    flush();
+    return out.filter(function (t) {
+      return t.at >= 20;
+    });
+  }
   return {
     validPoint: validPoint,
     distance: distance,
@@ -95,6 +178,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     bearing: bearing,
     progress: progress,
     sample: sample,
-    nearby: nearby
+    nearby: nearby,
+    resample: resample,
+    turns: turns
   };
 });

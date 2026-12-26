@@ -61,5 +61,59 @@
       .map(r => ({ route: r, meters: length(r.points) }))
       .sort((a, b) => a.meters - b.meters);
   }
-  return { validPoint, distance, length, bearing, progress, sample, nearby };
+  // Points every `step` metres along the route, with distance from the start in `d`.
+  function resample(points, step) {
+    const out = [];
+    if (!points.length) return out;
+    out.push({ lat: points[0].lat, lng: points[0].lng, d: 0 });
+    let walked = 0, next = step;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i], seg = distance(a, b);
+      while (seg > 0 && next <= walked + seg) {
+        const t = (next - walked) / seg;
+        out.push({ lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t, d: next });
+        next += step;
+      }
+      walked += seg;
+    }
+    const last = points[points.length - 1];
+    if (walked - out[out.length - 1].d > step / 3) out.push({ lat: last.lat, lng: last.lng, d: walked });
+    return out;
+  }
+  // Turn cues for voice guidance: where the trail bends, which way and how sharply.
+  // angle > 0 is a right turn, < 0 a left turn (degrees).
+  function turns(points, opts) {
+    const o = Object.assign({ step: 10, look: 30, minAngle: 35, merge: 50 }, opts || {});
+    const s = resample(points, o.step);
+    const k = Math.max(1, Math.round(o.look / o.step));
+    if (s.length < 2 * k + 1) return [];
+    const cands = [];
+    for (let i = k; i < s.length - k; i++) {
+      const before = bearing(s[i - k], s[i]), after = bearing(s[i], s[i + k]);
+      const angle = ((after - before + 540) % 360) - 180;
+      if (Math.abs(angle) >= o.minAngle) cands.push({ i, angle });
+    }
+    const out = [];
+    let group = [];
+    const flush = () => {
+      if (!group.length) return;
+      const best = group.reduce((m, c) => Math.abs(c.angle) > Math.abs(m.angle) ? c : m);
+      const a = Math.abs(best.angle), p = s[best.i];
+      out.push({
+        at: p.d, lat: p.lat, lng: p.lng, angle: Math.round(best.angle),
+        dir: best.angle > 0 ? 'right' : 'left',
+        kind: a < 60 ? 'slight' : a < 135 ? 'turn' : 'sharp'
+      });
+      group = [];
+    };
+    for (const c of cands) {
+      if (group.length && s[c.i].d - s[group[group.length - 1].i].d > o.merge) flush();
+      // A bend in the other direction straight after is a separate cue.
+      if (group.length && Math.sign(c.angle) !== Math.sign(group[0].angle)) flush();
+      group.push(c);
+    }
+    flush();
+    return out.filter(t => t.at >= 20);
+  }
+  return { validPoint, distance, length, bearing, progress, sample, nearby, resample, turns };
 });

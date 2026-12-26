@@ -1,3 +1,151 @@
+/* Offline voice prompts (pre-recorded clips) and vibration for trail guidance. */
+window.TrailVoice = {
+    audio: null,
+    queue: [],
+    lang() {
+        const v = localStorage.getItem('jkl_voice_lang');
+        return v === 'en' || v === 'off' ? v : 'hi';
+    },
+    vibrate(pattern) {
+        try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* not supported */ }
+    },
+    say(key) {
+        const lang = this.lang();
+        this.vibrate(key === 'off_route' ? [300, 150, 300] : 180);
+        if (lang === 'off') return;
+        if (!this.audio) {
+            this.audio = new Audio();
+            this.audio.preload = 'auto';
+            this.audio.addEventListener('ended', () => this.next());
+            this.audio.addEventListener('error', () => this.next());
+        }
+        this.queue.push('audio/' + lang + '/' + key + '.mp3');
+        if (this.queue.length > 2) this.queue.splice(0, this.queue.length - 2);  // keep it current
+        if (this.audio.paused || this.audio.ended) this.next();
+    },
+    next() {
+        const src = this.queue.shift();
+        if (!src) return;
+        this.audio.src = src;
+        const played = this.audio.play();
+        if (played && played.catch) played.catch(() => this.next());
+    },
+    stop() {
+        this.queue = [];
+        if (this.audio) { this.audio.pause(); this.audio.removeAttribute('src'); }
+    }
+};
+
+/* Turn and off-route announcements while following a trail. */
+window.TrailGuide = {
+    create(points) {
+        return { cues: TrailRoutes.turns(points), next: 0, off: false, offSince: 0, offSaid: 0, arrived: false, fixes: 0 };
+    },
+    cueKey(c) { return c.kind === 'turn' ? c.dir : c.kind + '_' + c.dir; },
+    cueText(c) {
+        const hi = TrailVoice.lang() === 'hi';
+        const words = hi
+            ? { left: 'बाएँ मुड़िए', right: 'दाएँ मुड़िए', slight_left: 'हल्का बाएँ', slight_right: 'हल्का दाएँ', sharp_left: 'तेज़ बाएँ मोड़', sharp_right: 'तेज़ दाएँ मोड़' }
+            : { left: 'Turn left', right: 'Turn right', slight_left: 'Bear left', slight_right: 'Bear right', sharp_left: 'Sharp left', sharp_right: 'Sharp right' };
+        return (c.dir === 'left' ? '↰ ' : '↱ ') + words[this.cueKey(c)];
+    },
+    // Called on every GPS fix with TrailRoutes.progress(); returns text for the panel.
+    update(g, p, now) {
+        g.fixes++;
+        const OFF = 50, BACK = 30, AHEAD = 60;
+        if (!g.off && p.offRoute > OFF && g.fixes > 1) {
+            g.off = true; g.offSince = now; g.offSaid = now;
+            TrailVoice.say('off_route');
+        } else if (g.off && p.offRoute < BACK) {
+            g.off = false;
+            TrailVoice.say('back_on_route');
+        } else if (g.off && now - g.offSaid > 60000) {
+            g.offSaid = now;
+            TrailVoice.say('off_route');
+        }
+        if (g.off) return { text: (TrailVoice.lang() === 'hi' ? 'रास्ते से ' : 'Off trail by ') + Math.round(p.offRoute) + ' m', warn: true };
+        // Skip bends already behind us (for example when starting mid-trail).
+        while (g.next < g.cues.length && g.cues[g.next].at < p.traveled - 10) g.next++;
+        const cue = g.cues[g.next];
+        if (!g.arrived && p.remaining < 25) {
+            g.arrived = true;
+            TrailVoice.say('arrived');
+        }
+        if (g.arrived) return { text: TrailVoice.lang() === 'hi' ? '🏁 मंज़िल पर पहुँच गए' : '🏁 Arrived', warn: false };
+        if (!cue) return { text: '', warn: false };
+        const ahead = Math.max(0, cue.at - p.traveled);
+        if (ahead <= AHEAD && !cue.said) {
+            cue.said = true;
+            TrailVoice.say(this.cueKey(cue));
+        }
+        if (cue.said && ahead < 8) g.next++;
+        return ahead <= 400 ? { text: this.cueText(cue) + ' · ' + Math.round(ahead) + ' m', warn: false } : { text: '', warn: false };
+    }
+};
+
+/* Friends-group trails stored in Firestore under groups/{code}/trails (REST API, no sign-in). */
+window.TrailGroups = {
+    alphabet: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
+    normalize(code) { return String(code || '').toUpperCase().replace(/[^A-Z0-9-]/g, ''); },
+    valid(code) { return /^[A-Z0-9-]{8,40}$/.test(code); },
+    generate() {
+        const bytes = new Uint8Array(8);
+        crypto.getRandomValues(bytes);
+        return 'JKL-' + Array.from(bytes, b => this.alphabet[b % this.alphabet.length]).join('');
+    },
+    url(code, query) {
+        const fb = (window.APP_CONFIG || {}).firebase || {};
+        return 'https://firestore.googleapis.com/v1/projects/' + fb.projectId + '/databases/(default)/documents/groups/' +
+            encodeURIComponent(code) + '/trails?' + (query ? query + '&' : '') + 'key=' + encodeURIComponent(fb.apiKey);
+    },
+    async request(url, options) {
+        let response;
+        try { response = await fetch(url, options); }
+        catch (e) { throw new Error('No internet connection'); }
+        if (!response.ok) {
+            let msg = 'Server returned ' + response.status;
+            try { const j = await response.json(); if (j.error && j.error.message) msg = j.error.message; } catch (e) { /* keep status */ }
+            if (response.status === 403) msg = 'The group database is locked. Publish the Firestore rules (see README).';
+            throw new Error(msg);
+        }
+        return response.json();
+    },
+    async list(code) {
+        const data = await this.request(this.url(code, 'pageSize=100&orderBy=createdAt%20desc'));
+        return (data.documents || []).map(doc => {
+            const f = doc.fields || {};
+            let pts = [];
+            try {
+                pts = JSON.parse(f.points.stringValue).map(a => ({
+                    lat: a[0], lng: a[1], ele: a[2] == null ? null : a[2], time: null
+                }));
+            } catch (e) { pts = []; }
+            return {
+                id: doc.name.split('/').pop(),
+                name: f.name ? f.name.stringValue : 'Trail',
+                author: f.author ? f.author.stringValue : '',
+                createdAt: f.createdAt ? Number(f.createdAt.integerValue) : 0,
+                points: pts
+            };
+        });
+    },
+    async publish(code, route, author) {
+        const pts = route.points.map(p => [
+            Math.round(p.lat * 1e6) / 1e6, Math.round(p.lng * 1e6) / 1e6,
+            Number.isFinite(p.ele) ? Math.round(p.ele * 10) / 10 : null
+        ]);
+        const body = { fields: {
+            name: { stringValue: route.name },
+            points: { stringValue: JSON.stringify(pts) },
+            createdAt: { integerValue: String(Date.now()) },
+            author: { stringValue: (author || 'Trekker').slice(0, 40) }
+        } };
+        return this.request(this.url(code), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+    }
+};
+
 /* Trail library, GPX exchange, destination ranking and live GPS guidance. */
 window.TrailUI = {
     setupTrails() {
@@ -49,6 +197,37 @@ window.TrailUI = {
                 this.toast('Trail server saved');
             } catch (e) { this.toast('Enter a full server URL', 'danger'); }
         };
+        $('author-name').value = localStorage.getItem('jkl_author') || '';
+        $('author-name').onchange = () => localStorage.setItem('jkl_author', $('author-name').value.trim().slice(0, 40));
+        $('group-code').value = localStorage.getItem('jkl_group') || '';
+        const setGroup = code => {
+            if (code) localStorage.setItem('jkl_group', code); else localStorage.removeItem('jkl_group');
+            $('group-code').value = code || '';
+            this.renderGroupStatus();
+            this.communityRoutes = [];
+            this.renderRoutes();
+            if (code) this.loadCommunityRoutes(true);
+        };
+        $('join-group-btn').onclick = () => {
+            const code = TrailGroups.normalize($('group-code').value);
+            if (!TrailGroups.valid(code)) return this.toast('Enter the group code your friend shared, e.g. JKL-7K3QX9PM', 'danger');
+            setGroup(code);
+            this.toast('Joined group ' + code);
+        };
+        $('new-group-btn').onclick = () => {
+            if (this.groupCode() && !confirm('Leave the current group and create a new one?')) return;
+            setGroup(TrailGroups.generate());
+            this.toast('New group created. Share the code with your friends.');
+        };
+        $('leave-group-btn').onclick = () => {
+            if (!this.groupCode() || !confirm('Leave this group? Your saved trails stay on this phone.')) return;
+            setGroup('');
+        };
+        $('share-group-btn').onclick = () => this.shareGroupCode();
+        $('voice-lang').value = TrailVoice.lang();
+        $('voice-lang').onchange = () => localStorage.setItem('jkl_voice_lang', $('voice-lang').value);
+        $('voice-test-btn').onclick = () => TrailVoice.say('left');
+        this.renderGroupStatus();
         this.map.on('click', e => {
             if (!this.choosingDestination) return;
             this.setDestination(e.latlng.lat, e.latlng.lng);
@@ -189,7 +368,7 @@ window.TrailUI = {
             ? 'Destination: ' + this.destination.lat.toFixed(4) + ', ' + this.destination.lng.toFixed(4) + ' (within 1 km)'
             : 'All trails, shortest first. Choose a destination to filter.';
         const all = this.routes.map(r => ({ ...r, source: 'Saved' }))
-            .concat(this.communityRoutes.map(r => ({ ...r, source: 'Community' })));
+            .concat(this.communityRoutes.map(r => ({ ...r, source: this.groupCode() ? 'Group' : 'Community' })));
         const ranked = TrailRoutes.nearby(all, this.destination);
         const list = $('route-list');
         list.replaceChildren();
@@ -201,13 +380,13 @@ window.TrailUI = {
             const card = el('div', { class: 'card-section' }, [
                 el('div', { class: 'peak-name', text: r.name }),
                 el('p', { class: 'muted', text: (i === 0 && this.destination ? 'Shortest matching trail · ' : '') +
-                    (meters / 1000).toFixed(2) + ' km · ' + r.source })
+                    (meters / 1000).toFixed(2) + ' km · ' + (r.author ? 'by ' + r.author : r.source) })
             ]);
             const actions = el('div', { class: 'route-actions' });
             const button = (title, action) => el('button', { class: 'hud-btn', text: title, onclick: action });
             actions.append(button('Live follow', () => this.startFollowing(r)),
                 button('Share GPX', () => this.shareRoute(r)));
-            if (r.source === 'Community') actions.append(button('Save', () => {
+            if (r.source !== 'Saved') actions.append(button('Save', () => {
                 if (this.addLocalRoute(this.makeRoute(r.name, r.points))) this.toast('Trail saved');
             }));
             else actions.append(button('Delete', () => {
@@ -222,10 +401,34 @@ window.TrailUI = {
         });
     },
 
+    groupCode() {
+        const code = TrailGroups.normalize(localStorage.getItem('jkl_group'));
+        return TrailGroups.valid(code) ? code : '';
+    },
+
+    renderGroupStatus() {
+        const code = this.groupCode();
+        $('group-status').textContent = code
+            ? 'In group ' + code + '. Publish puts your trail here for your friends.'
+            : 'Not in a group. Create one and share the code, or join with a friend\'s code.';
+    },
+
+    async shareGroupCode() {
+        const code = this.groupCode();
+        if (!code) return this.toast('Create or join a group first', 'muted');
+        const text = 'Join my JKL Trekker group: open Settings → Friends group, enter ' + code + ' and tap Join group.';
+        const share = nativePlugin('Share');
+        try {
+            if (share) await share.share({ title: 'JKL Trekker group', text, dialogTitle: 'Share group code' });
+            else if (navigator.share) await navigator.share({ title: 'JKL Trekker group', text });
+            else { await navigator.clipboard.writeText(code); this.toast('Group code copied'); }
+        } catch (e) { /* share sheet closed */ }
+    },
+
     trailApiUrl() {
         if (NATIVE) {
             const base = localStorage.getItem('jkl_server_url');
-            if (!base) throw new Error('Set the trail server address in Settings first');
+            if (!base) throw new Error('Join a friends group in Settings first');
             return base + '/api/trails';
         }
         return new URL('api/trails', location.href).href;
@@ -253,14 +456,21 @@ window.TrailUI = {
     async publishCurrentRoute() {
         if (this.track.recording || this.track.points.length < 2)
             return this.toast('Stop recording and create a trail first', 'muted');
-        const name = prompt('Public trail name', 'My trail');
+        const group = this.groupCode();
+        if (!group && !localStorage.getItem('jkl_server_url') && NATIVE) {
+            this.toast('Join or create a friends group in Settings first', 'muted');
+            return this.switchTab('profile');
+        }
+        const name = prompt('Trail name for your friends', 'My trail');
         if (name === null) return;
-        if (!confirm('Publish this trail, GPS coordinates and timestamps to the community?')) return;
+        if (!confirm('Publish this trail with its GPS coordinates to ' + (group ? 'group ' + group : 'the trail server') + '?')) return;
         const route = this.makeRoute(name, TrailRoutes.sample(this.track.points));
         try {
-            await this.trailRequest('POST', { name: route.name, points: route.points });
+            if (group) await TrailGroups.publish(group, route, localStorage.getItem('jkl_author'));
+            else await this.trailRequest('POST', { name: route.name, points: route.points });
             this.toast('Trail published');
             this.switchTab('community');
+            this.loadCommunityRoutes();
         } catch (e) {
             this.toast('Publish failed: ' + (e.message || e), 'danger');
         }
@@ -268,15 +478,19 @@ window.TrailUI = {
 
     async loadCommunityRoutes(notify = false) {
         try {
-            const rows = await this.trailRequest('GET');
+            const group = this.groupCode();
+            let rows;
+            if (group) rows = await TrailGroups.list(group);
+            else if (!NATIVE || localStorage.getItem('jkl_server_url')) rows = await this.trailRequest('GET');
+            else return;
             if (!Array.isArray(rows)) throw new Error('Unexpected server response');
             this.communityRoutes = rows
                 .filter(r => typeof r.name === 'string' && Array.isArray(r.points) &&
                     r.points.length > 1 && r.points.every(TrailRoutes.validPoint));
             this.renderRoutes();
-            if (notify) this.toast('Community trails refreshed');
+            if (notify) this.toast(group ? this.communityRoutes.length + (this.communityRoutes.length === 1 ? ' trail' : ' trails') + ' in your group' : 'Community trails refreshed');
         } catch (e) {
-            if (notify) this.toast('Community trails are unavailable on this server', 'muted');
+            if (notify) this.toast('Could not load group trails: ' + (e.message || e), 'muted');
         }
     },
 
@@ -285,11 +499,17 @@ window.TrailUI = {
         if (!BgGeo && !navigator.geolocation) return this.toast('GPS is unavailable', 'danger');
         this.stopFollowing();
         this.followRoute = route;
+        this.guide = TrailGuide.create(route.points);
+        TrailVoice.say('start');   // inside the tap, so the phone allows audio afterwards
         this.routeLine.setLatLngs(route.points.map(p => [p.lat, p.lng]));
         this.switchTab('trail');
         $('follow-panel').hidden = false;
         $('follow-status').textContent = 'Waiting for GPS…';
+        $('follow-next').textContent = '';
         requestAnimationFrame(() => {
+            // Sit just below the button rows, however many rows they wrap into.
+            const hud = document.querySelector('#trail-tab .trail-hud');
+            if (hud) $('follow-panel').style.top = (hud.offsetTop + hud.offsetHeight + 8) + 'px';
             this.mapTrail.invalidateSize();
             if (this.followRoute === route)
                 this.mapTrail.fitBounds(this.routeLine.getBounds(), { padding: [35, 70] });
@@ -303,8 +523,11 @@ window.TrailUI = {
             const p = TrailRoutes.progress(route.points, fix);
             if (!p) return;
             const heading = Math.round(TrailRoutes.bearing(fix, p.next)) % 360;
+            const cue = TrailGuide.update(this.guide, p, Date.now());
+            $('follow-next').textContent = cue.text;
+            $('follow-next').classList.toggle('warn', cue.warn);
             $('follow-status').textContent = (p.offRoute > 50 ? 'Off route · ' + Math.round(p.offRoute) + ' m away · ' : 'On route · ') +
-                (p.remaining / 1000).toFixed(2) + ' km remaining · next ' + heading + '°';
+                (p.remaining / 1000).toFixed(2) + ' km remaining · heading ' + heading + '°';
         };
         const onError = err => {
             $('follow-status').textContent = err.code === 1 ? 'Location permission denied' : 'Waiting for a GPS fix…';
@@ -346,6 +569,8 @@ window.TrailUI = {
         this.followWatch = null;
         this.followNative = false;
         this.followRoute = null;
+        this.guide = null;
+        TrailVoice.stop();
         if (this.routeLine) this.routeLine.setLatLngs([]);
         if (this.followMarker) this.followMarker.remove();
         if (hide) $('follow-panel').hidden = true;
